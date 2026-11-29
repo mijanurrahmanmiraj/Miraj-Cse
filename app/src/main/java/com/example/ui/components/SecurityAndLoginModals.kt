@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +20,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.*
 import com.example.ui.theme.*
 import com.example.viewmodel.PortalUiState
@@ -1226,3 +1229,467 @@ fun AuditLogModalContent(
         }
     }
 }
+
+@Composable
+fun ControlAdminLoginModalContent(
+    uiState: PortalUiState,
+    viewModel: PortalViewModel,
+    onShowMessage: (String) -> Unit
+) {
+    val ext = LocalPortalColors.current
+    val isBn = uiState.isBangla
+
+    // Default active: PANEL 1 — পরিচালক/প্রধান (UserRole.DIRECTOR)
+    var selectedRole by remember { mutableStateOf(UserRole.DIRECTOR) }
+    var userId by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var showChangeRequestForm by remember { mutableStateOf(false) }
+    var googleError by remember { mutableStateOf<String?>(null) }
+
+    // Credential Change Request fields
+    var reqUserId by remember { mutableStateOf("") }
+    var reqType by remember { mutableStateOf(SecurityRequestType.PASSWORD_RESET) }
+    var reqNewUserId by remember { mutableStateOf("") }
+    var reqNewPassword by remember { mutableStateOf("") }
+    var reqReason by remember { mutableStateOf("") }
+    var reqFeedback by remember { mutableStateOf<String?>(null) }
+
+    // Header
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DeepNavy),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AdminPanelSettings,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isBn) "এডমিন ও শিক্ষক লগইন" else "Admin & Teacher Login",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (isBn) "মোগলবাসা কে.জি গার্ডেন স্কুল পোর্টাল" else "Mogolbasa K.G. Garden School Portal",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(
+            onClick = { viewModel.closeModal() },
+            modifier = Modifier.testTag("control_login_close_button")
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close")
+        }
+    }
+
+    // 3 Selectable Role Cards
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val roleCards = listOf(
+            Triple(
+                UserRole.MASTER_ADMIN,
+                "MASTER",
+                if (isBn) "মাস্টার এডমিন" else "Master Admin"
+            ) to (if (isBn) "সর্বোচ্চ নিয়ন্ত্রণ" else "Super Control"),
+            Triple(
+                UserRole.DIRECTOR,
+                "PANEL 1",
+                if (isBn) "পরিচালক/প্রধান" else "Director/Head"
+            ) to (if (isBn) "প্রতিষ্ঠান ও অর্থ" else "Campus & Finance"),
+            Triple(
+                UserRole.TEACHER,
+                "PANEL 2",
+                if (isBn) "শিক্ষক প্যানেল" else "Teacher Panel"
+            ) to (if (isBn) "রুটিন ও ফলাফল" else "Routine & Result")
+        )
+
+        roleCards.forEach { (triple, subtitle) ->
+            val (role, badge, title) = triple
+            val isSelected = selectedRole == role
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isSelected) DeepNavy else ext.subtleSurface,
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) DeepNavy else ext.cardBorder
+                ),
+                shadowElevation = if (isSelected) 3.dp else 0.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        selectedRole = role
+                        viewModel.clearAuthError()
+                    }
+                    .testTag("control_role_card_${role.name.lowercase()}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isSelected) Color.White.copy(alpha = 0.16f) else ext.softBlueCard
+                    ) {
+                        Text(
+                            text = badge,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.sp,
+                        color = if (isSelected) Color.White.copy(alpha = 0.80f) else ext.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+
+    // Dynamic Role Info Banner (no hardcoded Master Admin ID or password exposed)
+    val (bannerTitle, bannerBody) = when (selectedRole) {
+        UserRole.MASTER_ADMIN -> Pair(
+            if (isBn) "MASTER — মাস্টার এডমিন (সর্বোচ্চ নিয়ন্ত্রণ)" else "MASTER — Master Admin (Super Control)",
+            if (isBn) {
+                "সকল প্যানেল অ্যাক্সেস, সিস্টেম সিকিউরিটি কন্ট্রোল, পরিচালক ও শিক্ষকদের অনুমোদন এবং প্রাতিষ্ঠানিক ডেটাবেজ ম্যানেজমেন্ট।"
+            } else {
+                "Full system authority across all panels, security approvals, user lock controls, and institutional database governance."
+            }
+        )
+        UserRole.DIRECTOR -> Pair(
+            if (isBn) "PANEL 1 — পরিচালক / প্রধান শিক্ষক" else "PANEL 1 — Director / Head Teacher",
+            if (isBn) {
+                "প্রতিষ্ঠান পরিচালনা, শিক্ষক ডিরেক্টরি, আর্থিক হিসাব ও ওয়েবসাইট কনটেন্ট আপডেট। আইডি/পাসওয়ার্ড পরিবর্তনে মাস্টার এডমিন অনুমোদন প্রয়োজন।"
+            } else {
+                "Campus operations, faculty directory, financial ledger, and website content updates. Credential changes require Master Admin approval."
+            }
+        )
+        else -> Pair(
+            if (isBn) "PANEL 2 — শিক্ষক প্যানেল" else "PANEL 2 — Teacher Portal",
+            if (isBn) {
+                "অ্যাকাডেমিক রুটিন, সিলেবাস, নোটিশ, উপস্থিতি ও ফলাফল পরিচালনা। আইডি বা পাসওয়ার্ড পরিবর্তন মাস্টার এডমিনের অনুমোদন সাপেক্ষ।"
+            } else {
+                "Manage academic routines, syllabus, notices, attendance, and grades. Credential updates are strictly gated by Master Admin approval."
+            }
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ext.softBlueCard,
+        border = BorderStroke(1.dp, ext.softBlueBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = bannerTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = bannerBody,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+
+    // Security Notice Banner
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = SoftAmberTint,
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VerifiedUser,
+                contentDescription = null,
+                tint = BurntOrange,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = if (isBn) {
+                    "নিরাপত্তা নীতি: ইউজার আইডি ও পাসওয়ার্ড সম্পূর্ণ ব্যক্তিগত ও সুরক্ষিত।"
+                } else {
+                    "Security Policy: User IDs and passwords are strictly private and protected."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = InkPrimary
+            )
+        }
+    }
+
+    if (!showChangeRequestForm) {
+        OutlinedTextField(
+            value = userId,
+            onValueChange = {
+                userId = it
+                viewModel.clearAuthError()
+            },
+            label = { Text(if (isBn) "ইউজার আইডি (User ID) *" else "User ID *") },
+            placeholder = { Text(if (isBn) "আপনার ইউজার আইডি লিখুন" else "Enter your User ID") },
+            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("control_login_userid_input")
+        )
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = {
+                password = it
+                viewModel.clearAuthError()
+            },
+            label = { Text(if (isBn) "পাসওয়ার্ড দিন *" else "Enter Password *") },
+            leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (isBn) "পাসওয়ার্ড দেখুন/লুকান" else "Toggle password visibility"
+                    )
+                }
+            },
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("control_login_password_input")
+        )
+
+        if (!uiState.authErrorMessage.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ext.softRoseCard,
+                border = BorderStroke(1.dp, ext.roseAccent.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = uiState.authErrorMessage,
+                    color = ext.roseAccent,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        // Quick Links Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isBn) "পাসওয়ার্ড বা আইডি পরিবর্তন করতে চান?" else "Need to change ID or password?",
+                style = MaterialTheme.typography.labelSmall,
+                color = ext.mutedText,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = {
+                    reqUserId = userId
+                    reqFeedback = null
+                    showChangeRequestForm = true
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("control_master_approval_link")
+            ) {
+                Text(
+                    text = if (isBn) "মাস্টার এডমিন অনুমোদন অনুরোধ" else "Request Master Admin Approval",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ext.orangeAction,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        val roleLoginLabel = when (selectedRole) {
+            UserRole.MASTER_ADMIN -> if (isBn) "মাস্টার এডমিন হিসেবে লগইন করুন" else "Login as Master Admin"
+            UserRole.DIRECTOR -> if (isBn) "পরিচালক/প্রধান হিসেবে লগইন করুন" else "Login as Director / Head"
+            else -> if (isBn) "শিক্ষক প্যানেল হিসেবে লগইন করুন" else "Login as Teacher Panel"
+        }
+
+        Button(
+            onClick = {
+                viewModel.loginForAdminPanel(selectedRole, userId, password)
+                    .onSuccess { acc ->
+                        onShowMessage(
+                            if (isBn) "স্বাগতম, ${acc.displayNameBn}! কন্ট্রোল প্যানেল সক্রিয় হয়েছে।" else "Welcome, ${acc.displayNameEn}! Control Panel active."
+                        )
+                    }
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = DeepNavy, contentColor = Color.White),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("control_login_submit_button")
+        ) {
+            Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text = roleLoginLabel, fontWeight = FontWeight.Bold)
+        }
+
+        HorizontalDivider(color = ext.cardBorder)
+
+        GoogleSignInButton(
+            onAuthSuccess = {
+                googleError = null
+                val fbUser = Firebase.auth.currentUser
+                viewModel.completeGoogleSignInLogin(fbUser?.email, fbUser?.displayName)
+                    .onSuccess { acc ->
+                        onShowMessage(
+                            if (isBn) "Google অ্যাকাউন্ট দিয়ে প্রবেশ সফল: ${acc.displayNameBn}" else "Signed in with Google: ${acc.displayNameEn}"
+                        )
+                    }
+                    .onFailure { err ->
+                        googleError = err.message
+                    }
+            },
+            onAuthError = { msg -> googleError = msg },
+            labelText = if (isBn) "Google অ্যাকাউন্ট দিয়ে সরাসরি প্রবেশ করুন" else "Sign in directly with Google Account",
+            isBangla = isBn
+        )
+
+        if (!googleError.isNullOrBlank()) {
+            Text(
+                text = googleError ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = ext.roseAccent,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    } else {
+        // Inline Master Admin Approval Request View
+        OutlinedTextField(
+            value = reqUserId,
+            onValueChange = { reqUserId = it },
+            label = { Text(if (isBn) "বর্তমান ইউজার আইডি *" else "Current User ID *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecurityRequestType.entries.forEach { t ->
+                FilterChip(
+                    selected = reqType == t,
+                    onClick = { reqType = t },
+                    label = { Text(if (isBn) t.labelBn else t.labelEn) }
+                )
+            }
+        }
+        if (reqType == SecurityRequestType.PASSWORD_RESET) {
+            OutlinedTextField(
+                value = reqNewPassword,
+                onValueChange = { reqNewPassword = it },
+                label = { Text(if (isBn) "প্রস্তাবিত নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *" else "Requested New Password (min 6 chars) *") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            OutlinedTextField(
+                value = reqNewUserId,
+                onValueChange = { reqNewUserId = it },
+                label = { Text(if (isBn) "প্রস্তাবিত নতুন ইউজার আইডি *" else "Requested New User ID *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        OutlinedTextField(
+            value = reqReason,
+            onValueChange = { reqReason = it },
+            label = { Text(if (isBn) "কারণ লিখুন" else "Reason") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        reqFeedback?.let { msg ->
+            Text(msg, style = MaterialTheme.typography.bodySmall, color = ext.emerald, fontWeight = FontWeight.Bold)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { showChangeRequestForm = false },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (isBn) "লগইনে ফিরে যান" else "Back to Login")
+            }
+            Button(
+                onClick = {
+                    viewModel.submitSecurityChangeRequest(
+                        userId = reqUserId,
+                        requestType = reqType,
+                        requestedNewUserId = reqNewUserId.takeIf { reqType == SecurityRequestType.USER_ID_CHANGE },
+                        requestedNewPassword = reqNewPassword.takeIf { reqType == SecurityRequestType.PASSWORD_RESET },
+                        reason = reqReason
+                    ).onSuccess {
+                        reqFeedback = if (isBn) {
+                            "অনুরোধ জমা হয়েছে (Pending)। মাস্টার এডমিন অনুমোদন করলে কার্যকর হবে।"
+                        } else {
+                            "Request submitted (Pending Master Admin approval)."
+                        }
+                        onShowMessage(reqFeedback!!)
+                    }.onFailure { err ->
+                        reqFeedback = err.message
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(if (isBn) "অনুরোধ পাঠান" else "Submit Request", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+

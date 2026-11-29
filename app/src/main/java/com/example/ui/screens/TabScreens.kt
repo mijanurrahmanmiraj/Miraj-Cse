@@ -33,7 +33,10 @@ import com.example.ui.components.AddEditResultDialog
 import com.example.ui.components.AddEditStudentDialog
 import com.example.ui.components.AddEditSyllabusDialog
 import com.example.ui.components.AddEditTeacherDialog
+import com.example.ui.components.FeeReceiptPreviewCard
+import com.example.ui.components.SmartQrAttendanceSection
 import com.example.ui.components.StudentAcademicPortalCard
+import com.example.ui.components.StudentFeePaymentSectionCard
 import com.example.ui.components.ViewStudentDetailsDialog
 import com.example.ui.theme.*
 import com.example.viewmodel.AcademicSubTab
@@ -53,6 +56,11 @@ fun AcademicTabScreen(
     onPrintResultPdf: (StudentResultItem) -> Unit,
     onDownloadPortalPdf: (PortalPreviewRecord) -> Unit,
     onPrintPortalPdf: (PortalPreviewRecord) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit,
+    onDownloadQrIdCardPdf: (StudentDirectoryItem) -> Unit,
+    onPrintQrIdCardPdf: (StudentDirectoryItem) -> Unit,
+    onLaunchSmsApp: (String, String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val ext = LocalPortalColors.current
@@ -88,7 +96,9 @@ fun AcademicTabScreen(
             uiState = uiState,
             viewModel = viewModel,
             onDownloadPdf = onDownloadPortalPdf,
-            onPrintPdf = onPrintPortalPdf
+            onPrintPdf = onPrintPortalPdf,
+            onDownloadBlankAdmissionPdf = onDownloadBlankAdmissionPdf,
+            onPrintBlankAdmissionPdf = onPrintBlankAdmissionPdf
         )
 
         // Sub-Tabs: Exam Routine | Syllabus | Results | Calendar
@@ -623,6 +633,17 @@ fun AcademicTabScreen(
                 }
             }
 
+            AcademicSubTab.ATTENDANCE -> {
+                SmartQrAttendanceSection(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onDownloadQrIdCardPdf = onDownloadQrIdCardPdf,
+                    onPrintQrIdCardPdf = onPrintQrIdCardPdf,
+                    onLaunchSmsApp = onLaunchSmsApp,
+                    onShowMessage = onShowMessage
+                )
+            }
+
             AcademicSubTab.CALENDAR -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1029,6 +1050,18 @@ fun StudentsTabScreen(
                 bg = SoftRoseTint,
                 onClick = { onOpenModal(ActiveModal.BLOOD_DONORS) },
                 modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (uiState.isStaffOrAdmin) {
+            QuickTabActionCard(
+                title = if (isBn) "স্মার্ট QR আইডি কার্ড ও অটো উপস্থিতি" else "Smart QR ID Card & Auto Attendance",
+                subtitle = if (isBn) "ক্যামেরা স্ক্যান ও অভিভাবক SMS" else "Camera Scan & Parent SMS",
+                icon = Icons.Rounded.QrCodeScanner,
+                tint = ext.emerald,
+                bg = ext.emeraldTint,
+                onClick = { onOpenModal(ActiveModal.QR_ATTENDANCE) },
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -1494,11 +1527,20 @@ fun StudentsTabScreen(
 @Composable
 fun AdmissionFeesTabScreen(
     uiState: PortalUiState,
+    viewModel: PortalViewModel,
     onOpenModal: (ActiveModal) -> Unit,
-    onPayFee: (String) -> Unit
+    onPayFee: (String) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit,
+    onDownloadFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
+    onPrintFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     val ext = LocalPortalColors.current
     val isBn = uiState.isBangla
+
+    // Section filter chips: সব (All) | ফি ও পেমেন্ট | ভর্তি ও ট্র্যাকিং | ফি বিবরণী ও রসিদ
+    var activeFilter by remember { mutableStateOf("ALL") }
 
     Column(
         modifier = Modifier
@@ -1508,122 +1550,265 @@ fun AdmissionFeesTabScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = if (isBn) "ভর্তি ও ফি বিবরণী" else "Admission & Fee Ledger",
+            text = if (isBn) "ভর্তি ও ফি বিবরণী" else "Admission & Fee Portal",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
 
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = ext.navyAction,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(shape = RoundedCornerShape(50), color = EmeraldGreen) {
-                    Text(
-                        text = if (isBn) "ভর্তি চলছে • শিক্ষাবর্ষ ২০২৬-২৭" else "Admissions Open • Session 2026-27",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Text(
-                    text = if (isBn) "প্লে থেকে ৯ম শ্রেণিতে অনলাইন ভর্তি আবেদন" else "Online Admission Application (Play – Class 9)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+            listOf(
+                "ALL" to (if (isBn) "সব" else "All"),
+                "FEES_PAY" to (if (isBn) "ফি ও পেমেন্ট" else "Fees & Payment"),
+                "ADMISSION" to (if (isBn) "অনলাইন ভর্তি ও ট্র্যাকিং" else "Admission & Tracking"),
+                "LEDGER" to (if (isBn) "বেতন, বকেয়া ও রসিদ" else "Ledger & Receipts")
+            ).forEach { (key, label) ->
+                FilterChip(
+                    selected = activeFilter == key,
+                    onClick = { activeFilter = key },
+                    label = { Text(label, fontWeight = if (activeFilter == key) FontWeight.Bold else FontWeight.Medium) },
+                    modifier = Modifier.testTag("admission_fees_chip_${key.lowercase()}")
                 )
-                Button(
-                    onClick = { onOpenModal(ActiveModal.ADMISSION_FORM) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            }
+        }
+
+        // 1. Dedicated Mobile Fees Payment Section (bKash / Nagad / Rocket + 8 fee items + live total + PDF Receipt)
+        if (activeFilter == "ALL" || activeFilter == "FEES_PAY") {
+            StudentFeePaymentSectionCard(
+                uiState = uiState,
+                viewModel = viewModel,
+                onDownloadFeeReceiptPdf = onDownloadFeeReceiptPdf,
+                onPrintFeeReceiptPdf = onPrintFeeReceiptPdf,
+                onShowMessage = onShowMessage
+            )
+        }
+
+        // 2. Existing Online Admission Banner + Blank Admission Form PDF + Application Tracking
+        if (activeFilter == "ALL" || activeFilter == "ADMISSION") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ext.navyAction,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.AppRegistration, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Surface(shape = RoundedCornerShape(50), color = EmeraldGreen) {
+                        Text(
+                            text = if (isBn) "ভর্তি চলছে • শিক্ষাবর্ষ ২০২৬-২৭" else "Admissions Open • Session 2026-27",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                     Text(
-                        text = if (uiState.canEditWebsiteAndFinancials) {
-                            if (isBn) "ভর্তি ফরম পূরণ করুন" else "Fill Admission Form"
-                        } else {
-                            if (isBn) "ভর্তি বিজ্ঞপ্তি দেখুন" else "View Admission Circular"
-                        },
-                        fontWeight = FontWeight.Bold
+                        text = if (isBn) "প্লে থেকে ৯ম শ্রেণিতে অনলাইন ভর্তি ও আবেদন ট্র্যাকিং" else "Online Admission & Application Tracking (Play – Class 9)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
+                    Button(
+                        onClick = { onOpenModal(ActiveModal.ADMISSION_FORM) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 46.dp)
+                    ) {
+                        Icon(Icons.Rounded.AppRegistration, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.canEditWebsiteAndFinancials) {
+                                if (isBn) "অনলাইন ভর্তি ফরম পূরণ করুন" else "Fill Online Admission Form"
+                            } else {
+                                if (isBn) "ভর্তি বিজ্ঞপ্তি ও আবেদন দেখুন" else "View Admission Circular"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onDownloadBlankAdmissionPdf(null, null) },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 46.dp)
+                                .testTag("admission_tab_blank_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Download Blank Admission Form (PDF)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onPrintBlankAdmissionPdf(null, null) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 46.dp)
+                        ) {
+                            Icon(Icons.Rounded.Print, contentDescription = if (isBn) "প্রিন্ট" else "Print", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            if (uiState.admissionTrackingRecords.isNotEmpty()) {
+                Text(
+                    text = if (isBn) "ভর্তি আবেদন ট্র্যাকিং (${uiState.admissionTrackingRecords.size})" else "Admission Application Tracking (${uiState.admissionTrackingRecords.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                uiState.admissionTrackingRecords.forEach { track ->
+                    Surface(
+                        shape = RoundedCornerShape(15.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ext.softBlueCard),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.TrackChanges, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.studentName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${track.trackingId} • ${track.applyingClass}${track.groupName?.let { " ($it)" } ?: ""} • ${track.submittedAt}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.mutedText
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (track.statusEn == "Approved") ext.emeraldTint else SoftAmberTint
+                            ) {
+                                Text(
+                                    text = if (isBn) track.statusBn else track.statusEn,
+                                    color = if (track.statusEn == "Approved") ext.emerald else BurntOrange,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        Text(
-            text = if (isBn) "শিক্ষার্থীর ফি ও বেতন বিবরণী" else "Student Tuition & Fee Statement",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
+        // 3. Existing Tuition & Fee Ledger + Paid Receipts
+        if (activeFilter == "ALL" || activeFilter == "LEDGER") {
+            Text(
+                text = if (isBn) "বেতন ও বকেয়া হিসাব (ফি বিবরণী)" else "Tuition & Due Ledger (Fee Statement)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
 
-        uiState.feeRecords.forEach { fee ->
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, ext.cardBorder),
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            uiState.feeRecords.forEach { fee ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (fee.isPaid) ext.emeraldTint else BurntOrangeLight),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = if (fee.isPaid) Icons.Rounded.CheckCircle else Icons.Rounded.ReceiptLong,
-                            contentDescription = null,
-                            tint = if (fee.isPaid) ext.emerald else BurntOrange
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(if (isBn) fee.titleBn else fee.titleEn, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text("${fee.amount} • ${if (isBn) "শেষ তারিখ: ${fee.dueDateBn}" else "Due: ${fee.dueDateEn}"}", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
-                    }
-                    if (fee.isPaid) {
-                        Surface(shape = RoundedCornerShape(50), color = ext.emeraldTint) {
-                            Text(
-                                text = if (isBn) "পরিশোধিত" else "Paid",
-                                color = ext.emerald,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    } else if (uiState.canEditWebsiteAndFinancials) {
-                        Button(
-                            onClick = { onPayFee(fee.id) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("pay_fee_button_${fee.id}")
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (fee.isPaid) ext.emeraldTint else BurntOrangeLight),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(if (isBn) "পরিশোধ" else "Pay Now", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    } else {
-                        Surface(shape = RoundedCornerShape(50), color = BurntOrangeLight) {
-                            Text(
-                                text = if (isBn) "বকেয়া" else "Due",
-                                color = BurntOrange,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            Icon(
+                                imageVector = if (fee.isPaid) Icons.Rounded.CheckCircle else Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                tint = if (fee.isPaid) ext.emerald else BurntOrange
                             )
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isBn) fee.titleBn else fee.titleEn, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("${fee.amount} • ${if (isBn) "শেষ তারিখ: ${fee.dueDateBn}" else "Due: ${fee.dueDateEn}"}", style = MaterialTheme.typography.bodySmall, color = ext.mutedText)
+                        }
+                        if (fee.isPaid) {
+                            Surface(shape = RoundedCornerShape(50), color = ext.emeraldTint) {
+                                Text(
+                                    text = if (isBn) "পরিশোধিত" else "Paid",
+                                    color = ext.emerald,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        } else if (uiState.canEditWebsiteAndFinancials) {
+                            Button(
+                                onClick = { onPayFee(fee.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("pay_fee_button_${fee.id}")
+                            ) {
+                                Text(if (isBn) "পরিশোধ" else "Pay Now", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        } else {
+                            Surface(shape = RoundedCornerShape(50), color = BurntOrangeLight) {
+                                Text(
+                                    text = if (isBn) "বকেয়া" else "Due",
+                                    color = BurntOrange,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            if (uiState.feePaymentReceipts.isNotEmpty()) {
+                Text(
+                    text = if (isBn) "পরিশোধিত রসিদ (${uiState.feePaymentReceipts.size})" else "Paid Fee Receipts (${uiState.feePaymentReceipts.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                uiState.feePaymentReceipts.forEach { receipt ->
+                    FeeReceiptPreviewCard(
+                        receipt = receipt,
+                        isBn = isBn,
+                        onDownloadPdf = { onDownloadFeeReceiptPdf(receipt) },
+                        onPrintPdf = { onPrintFeeReceiptPdf(receipt) }
+                    )
                 }
             }
         }

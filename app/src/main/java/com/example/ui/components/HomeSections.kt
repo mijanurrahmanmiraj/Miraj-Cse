@@ -43,12 +43,13 @@ fun HomeDashboardContent(
     onOpenService: (ServiceAction) -> Unit,
     onSelectTab: (BottomTab) -> Unit,
     onUploadPrincipalPhoto: () -> Unit,
-    onCopyDeveloperInfo: () -> Unit,
     onOpenMap: (String) -> Unit,
     onDialPhone: (String) -> Unit,
     onSendEmail: (String) -> Unit,
     onDownloadPortalPdf: (PortalPreviewRecord) -> Unit,
     onPrintPortalPdf: (PortalPreviewRecord) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -110,7 +111,9 @@ fun HomeDashboardContent(
                 uiState = uiState,
                 viewModel = viewModel,
                 onDownloadPdf = onDownloadPortalPdf,
-                onPrintPdf = onPrintPortalPdf
+                onPrintPdf = onPrintPortalPdf,
+                onDownloadBlankAdmissionPdf = onDownloadBlankAdmissionPdf,
+                onPrintBlankAdmissionPdf = onPrintBlankAdmissionPdf
             )
 
             // 5. Essential Services & Links Grid
@@ -131,47 +134,17 @@ fun HomeDashboardContent(
                 onReadFullClick = { onOpenModal(ActiveModal.FULL_PRINCIPAL_MESSAGE) }
             )
 
-            // 7. Developer Info & Campus Contact Cards
-            if (isWide) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    DeveloperInfoCard(
-                        developer = uiState.developerInfo,
-                        isBangla = uiState.isBangla,
-                        onCopyClick = onCopyDeveloperInfo,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CampusContactCard(
-                        contact = uiState.contactInfo,
-                        isBangla = uiState.isBangla,
-                        canEdit = uiState.canEditWebsiteAndFinancials,
-                        onEditClick = { onOpenModal(ActiveModal.EDIT_CONTACT) },
-                        onOpenMap = { onOpenMap(if (uiState.isBangla) uiState.contactInfo.addressBn else uiState.contactInfo.addressEn) },
-                        onDialPhone = onDialPhone,
-                        onSendEmail = { onSendEmail(uiState.contactInfo.email) },
-                        onInquiryClick = { onOpenModal(ActiveModal.INQUIRY_FORM) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            } else {
-                DeveloperInfoCard(
-                    developer = uiState.developerInfo,
-                    isBangla = uiState.isBangla,
-                    onCopyClick = onCopyDeveloperInfo
-                )
-                CampusContactCard(
-                    contact = uiState.contactInfo,
-                    isBangla = uiState.isBangla,
-                    canEdit = uiState.canEditWebsiteAndFinancials,
-                    onEditClick = { onOpenModal(ActiveModal.EDIT_CONTACT) },
-                    onOpenMap = { onOpenMap(if (uiState.isBangla) uiState.contactInfo.addressBn else uiState.contactInfo.addressEn) },
-                    onDialPhone = onDialPhone,
-                    onSendEmail = { onSendEmail(uiState.contactInfo.email) },
-                    onInquiryClick = { onOpenModal(ActiveModal.INQUIRY_FORM) }
-                )
-            }
+            // 7. Campus Contact Card (full-width)
+            CampusContactCard(
+                contact = uiState.contactInfo,
+                isBangla = uiState.isBangla,
+                canEdit = uiState.canEditWebsiteAndFinancials,
+                onEditClick = { onOpenModal(ActiveModal.EDIT_CONTACT) },
+                onOpenMap = { onOpenMap(if (uiState.isBangla) uiState.contactInfo.addressBn else uiState.contactInfo.addressEn) },
+                onDialPhone = onDialPhone,
+                onSendEmail = { onSendEmail(uiState.contactInfo.email) },
+                onInquiryClick = { onOpenModal(ActiveModal.INQUIRY_FORM) }
+            )
 
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -1190,161 +1163,6 @@ fun PrincipalsMessageCard(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun DeveloperInfoCard(
-    developer: DeveloperInfo,
-    isBangla: Boolean,
-    onCopyClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ext = LocalPortalColors.current
-
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, ext.cardBorder),
-        shadowElevation = 2.dp,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (isBangla) developer.titleBn else developer.titleEn,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = ext.emeraldTint,
-                    border = BorderStroke(1.dp, ext.emerald.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(ext.emerald)
-                        )
-                        Text(
-                            text = "App Developer",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ext.emerald
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_developer_avatar),
-                    contentDescription = if (isBangla) "ডেভেলপার ব্যাজ" else "Developer emblem",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, ext.cardBorder, RoundedCornerShape(14.dp))
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isBangla) developer.nameBn else developer.nameEn,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${if (isBangla) developer.roleBn else developer.roleEn} • ${developer.version}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ext.mutedText
-                    )
-                }
-            }
-
-            Text(
-                text = if (isBangla) developer.descriptionBn else developer.descriptionEn,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ext.subtleSurface,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.School,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (isBangla) developer.departmentBn else developer.departmentEn,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                OutlinedButton(
-                    onClick = onCopyClick,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 40.dp)
-                        .testTag("copy_developer_info_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (isBangla) "কপি করুন" else "Copy",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
         }
     }

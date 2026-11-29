@@ -10,8 +10,10 @@ import com.example.data.SavedPortalRecordDto
 import com.example.data.SchoolRepository
 import com.example.model.*
 import com.example.ui.theme.*
+import com.example.util.QrCodeHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,11 +21,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 enum class AcademicSubTab(val labelBn: String, val labelEn: String) {
     ROUTINE("পরীক্ষার রুটিন", "Exam Routine"),
     SYLLABUS("সিলেবাস", "Syllabus"),
     RESULT("ফলাফল", "Results"),
+    ATTENDANCE("উপস্থিতি ও QR", "Attendance & QR"),
     CALENDAR("ক্যালেন্ডার", "Calendar")
 }
 
@@ -45,7 +58,6 @@ data class PortalUiState(
     val stats: SchoolStats = SchoolStats(),
     val studentProfile: StudentProfileInfo = StudentProfileInfo(),
     val principalInfo: PrincipalInfo = PrincipalInfo(),
-    val developerInfo: DeveloperInfo = DeveloperInfo(),
     val contactInfo: ContactInfo = ContactInfo(),
     val notifications: List<NotificationEntry> = defaultNotifications(),
     val notices: List<NoticeItem> = defaultNotices(),
@@ -84,6 +96,22 @@ data class PortalUiState(
     val portalRollInput: String = "",
     val portalSearchError: String? = null,
     val portalPreview: PortalPreviewRecord? = null,
+    val feePortalClass: String = "Class 9",
+    val feePortalGroup: String? = "Science",
+    val feeRollOrNameInput: String = "",
+    val feeSelectedIds: Set<String> = setOf("fee_monthly"),
+    val selectedPaymentMethod: MobilePaymentMethod = MobilePaymentMethod.BKASH,
+    val feePaymentReceipts: List<FeePaymentReceipt> = emptyList(),
+    val latestFeeReceipt: FeePaymentReceipt? = null,
+    val feePaymentError: String? = null,
+    val admissionTrackingRecords: List<AdmissionTrackingRecord> = defaultAdmissionTrackingRecords(),
+    val qrAttendanceDateIso: String = defaultTodayDateIso(),
+    val qrAttendanceClassFilter: String = "ALL",
+    val attendanceScanRecords: List<AttendanceScanRecord> = emptyList(),
+    val lastQrScanBanner: QrScanResultBanner? = null,
+    val smsGatewayConfig: SmsGatewayConfig = SmsGatewayConfig(),
+    val smsDispatchLogs: List<SmsDispatchLog> = emptyList(),
+    val isDispatchingSms: Boolean = false,
     val lastSubmittedMessage: String? = null
 ) {
     val unreadCount: Int get() = notifications.count { it.isUnread }
@@ -493,6 +521,44 @@ class PortalViewModel(
             _uiState.update { it.copy(authErrorMessage = err.message) }
         }
         return res
+    }
+
+    fun loginForAdminPanel(
+        expectedRole: UserRole,
+        userId: String,
+        password: String
+    ): Result<UserAccount> {
+        val cleanId = userId.trim()
+        if (cleanId.isEmpty() || password.isEmpty()) {
+            val msg = if (_uiState.value.isBangla) {
+                "অনুগ্রহ করে ইউজার আইডি ও পাসওয়ার্ড দিন।"
+            } else {
+                "Please enter both User ID and Password."
+            }
+            _uiState.update { it.copy(authErrorMessage = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val res = repository.authenticate(cleanId, password)
+        val account = res.getOrElse { err ->
+            val msg = if (_uiState.value.isBangla) {
+                "অবৈধ ইউজার আইডি বা পাসওয়ার্ড।"
+            } else {
+                err.message ?: "Invalid User ID or Password."
+            }
+            _uiState.update { it.copy(authErrorMessage = msg) }
+            return Result.failure(err)
+        }
+        if (account.role != expectedRole) {
+            val msg = if (_uiState.value.isBangla) {
+                "নির্বাচিত প্যানেলের জন্য আপনার ইউজার আইডি বা পাসওয়ার্ড সঠিক নয়।"
+            } else {
+                "Credentials do not match the selected admin panel."
+            }
+            _uiState.update { it.copy(authErrorMessage = msg) }
+            return Result.failure(SecurityException(msg))
+        }
+        applyAuthenticatedAccount(account, closeModal = false)
+        return Result.success(account)
     }
 
     fun loginWithPhoneFast(phone: String, guestName: String = ""): Result<UserAccount> {
@@ -933,11 +999,11 @@ class PortalViewModel(
             _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
             return
         }
-        if (modal == ActiveModal.CONTROL_PANEL && !_uiState.value.isStaffOrAdmin) {
+        if (modal == ActiveModal.ADMIT_CARD && !_uiState.value.isLoggedIn) {
             _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
             return
         }
-        if (modal == ActiveModal.ADMIT_CARD && !_uiState.value.isLoggedIn) {
+        if (modal == ActiveModal.QR_ATTENDANCE && !_uiState.value.isStaffOrAdmin) {
             _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
             return
         }
@@ -1601,6 +1667,125 @@ class PortalViewModel(
         }
     }
 
+    fun selectFeePortalClass(className: String) {
+        _uiState.update { state ->
+            val validClass = if (className in PORTAL_CLASSES) className else PORTAL_CLASSES.first()
+            state.copy(
+                feePortalClass = validClass,
+                feePortalGroup = if (validClass == "Class 9") (state.feePortalGroup ?: PORTAL_CLASS9_GROUPS.first()) else null,
+                feePaymentError = null
+            )
+        }
+    }
+
+    fun selectFeePortalGroup(group: String) {
+        _uiState.update { state ->
+            if (state.feePortalClass != "Class 9") {
+                state.copy(feePortalGroup = null)
+            } else {
+                val chosen = if (group in PORTAL_CLASS9_GROUPS) group else PORTAL_CLASS9_GROUPS.first()
+                state.copy(feePortalGroup = chosen, feePaymentError = null)
+            }
+        }
+    }
+
+    fun updateFeeRollOrNameInput(value: String) {
+        _uiState.update { it.copy(feeRollOrNameInput = value.take(60), feePaymentError = null) }
+    }
+
+    fun toggleFeeCatalogItem(feeId: String) {
+        _uiState.update { state ->
+            val next = state.feeSelectedIds.toMutableSet()
+            if (feeId in next) next.remove(feeId) else next.add(feeId)
+            state.copy(feeSelectedIds = next, feePaymentError = null)
+        }
+    }
+
+    fun selectPaymentMethod(method: MobilePaymentMethod) {
+        _uiState.update { it.copy(selectedPaymentMethod = method, feePaymentError = null) }
+    }
+
+    fun clearFeePaymentError() {
+        _uiState.update { it.copy(feePaymentError = null) }
+    }
+
+    fun calculateSelectedFeesTotal(selectedIds: Set<String> = _uiState.value.feeSelectedIds): Int {
+        return DEFAULT_SCHOOL_FEE_CATALOG
+            .filter { it.id in selectedIds }
+            .sumOf { it.amountBdt }
+    }
+
+    fun confirmMobileFeePayment(trxIdInput: String): Result<FeePaymentReceipt> {
+        val state = _uiState.value
+        val studentInput = state.feeRollOrNameInput.trim()
+        if (studentInput.isEmpty()) {
+            val msg = if (state.isBangla) {
+                "অনুগ্রহ করে শিক্ষার্থীর রোল নম্বর বা নাম লিখুন।"
+            } else {
+                "Please enter Roll Number or Student Name."
+            }
+            _uiState.update { it.copy(feePaymentError = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val selectedFees = DEFAULT_SCHOOL_FEE_CATALOG.filter { it.id in state.feeSelectedIds }
+        if (selectedFees.isEmpty()) {
+            val msg = if (state.isBangla) {
+                "অনুগ্রহ করে অন্তত একটি ফি আইটেম নির্বাচন করুন।"
+            } else {
+                "Please select at least one fee item."
+            }
+            _uiState.update { it.copy(feePaymentError = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val cleanTrx = trxIdInput.trim().uppercase()
+        if (cleanTrx.length < 6 || !cleanTrx.all { it.isLetterOrDigit() || it == '-' }) {
+            val msg = if (state.isBangla) {
+                "সঠিক Transaction ID (TrxID) লিখুন (কমপক্ষে ৬ অক্ষর)।"
+            } else {
+                "Enter a valid Transaction ID (TrxID, minimum 6 characters)."
+            }
+            _uiState.update { it.copy(feePaymentError = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+
+        val total = selectedFees.sumOf { it.amountBdt }
+        val receiptNo = "MKGS-RCP-${(100000..999999).random()}"
+        val timestamp = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.ENGLISH)
+            .format(java.util.Date())
+        val receipt = FeePaymentReceipt(
+            receiptNo = receiptNo,
+            studentNameOrRoll = studentInput,
+            className = state.feePortalClass,
+            groupName = if (state.feePortalClass == "Class 9") state.feePortalGroup else null,
+            selectedFees = selectedFees,
+            totalAmountBdt = total,
+            paymentMethod = state.selectedPaymentMethod,
+            transactionId = cleanTrx,
+            paidAt = timestamp
+        )
+        _uiState.update {
+            it.copy(
+                feePaymentReceipts = listOf(receipt) + it.feePaymentReceipts,
+                latestFeeReceipt = receipt,
+                feePaymentError = null
+            )
+        }
+        val uid = activeGoogleUid?.takeIf { it.isNotBlank() }
+        val sync = cloudSync
+        if (uid != null && sync != null) {
+            viewModelScope.launch {
+                sync.addSavedRecord(
+                    userId = uid,
+                    title = "Fee Receipt $receiptNo (৳$total)",
+                    category = "FEE_PAYMENT",
+                    details = "${receipt.paymentMethod.labelEn} TrxID: $cleanTrx • ${receipt.className} • $studentInput",
+                    className = receipt.className
+                )
+            }
+        }
+        return Result.success(receipt)
+    }
+
     fun toggleClubMembership(clubId: String): Result<Unit> {
         if (!_uiState.value.canEditWebsiteAndFinancials) {
             return Result.failure(SecurityException("Only Master Admin or Director can update club membership"))
@@ -1715,6 +1900,22 @@ class PortalViewModel(
             return Result.failure(SecurityException("Only Master Admin or Director can record admission applications"))
         }
         val ref = "ADM-2026-${(1000..9999).random()}"
+        val timestamp = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.ENGLISH)
+            .format(java.util.Date())
+        val trackRecord = AdmissionTrackingRecord(
+            trackingId = ref,
+            studentName = studentName.trim(),
+            applyingClass = applyingClass,
+            groupName = if (applyingClass == "Class 9") groupName else null,
+            guardianName = guardianName.trim(),
+            phone = phone.trim(),
+            submittedAt = timestamp,
+            statusEn = "Submitted • Pending Verification",
+            statusBn = "জমা হয়েছে • যাচাইাধীন"
+        )
+        _uiState.update {
+            it.copy(admissionTrackingRecords = listOf(trackRecord) + it.admissionTrackingRecords)
+        }
         val uid = activeGoogleUid?.takeIf { it.isNotBlank() }
         val sync = cloudSync
         if (uid != null && sync != null) {
@@ -1811,7 +2012,437 @@ class PortalViewModel(
         }
         return Result.success(Unit)
     }
+
+    // ==================== Smart QR ID Card & Auto-Attendance + Auto Parent SMS ====================
+
+    private val smsHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun setQrAttendanceDate(dateIso: String) {
+        val clean = dateIso.trim().take(20)
+        if (clean.isNotEmpty()) {
+            _uiState.update { it.copy(qrAttendanceDateIso = clean, lastQrScanBanner = null) }
+        }
+    }
+
+    fun setQrAttendanceClassFilter(className: String) {
+        _uiState.update { it.copy(qrAttendanceClassFilter = className) }
+    }
+
+    fun clearLastQrScanBanner() {
+        _uiState.update { it.copy(lastQrScanBanner = null) }
+    }
+
+    fun getFilteredDirectoryStudents(state: PortalUiState = _uiState.value): List<StudentDirectoryItem> {
+        return if (state.qrAttendanceClassFilter == "ALL") {
+            state.studentsDirectory
+        } else {
+            state.studentsDirectory.filter {
+                it.className.equals(state.qrAttendanceClassFilter, ignoreCase = true)
+            }
+        }
+    }
+
+    fun getPresentRecordsForDate(state: PortalUiState = _uiState.value): List<AttendanceScanRecord> {
+        return state.attendanceScanRecords.filter {
+            it.dateIso == state.qrAttendanceDateIso && it.status == QrAttendanceStatus.PRESENT
+        }
+    }
+
+    fun getScanRecordForStudentToday(studentId: String, state: PortalUiState = _uiState.value): AttendanceScanRecord? {
+        return getPresentRecordsForDate(state).firstOrNull {
+            it.studentId.equals(studentId, ignoreCase = true)
+        }
+    }
+
+    fun getPresentStudentsForFilter(state: PortalUiState = _uiState.value): List<StudentDirectoryItem> {
+        val presentIds = getPresentRecordsForDate(state).map { it.studentId.uppercase() }.toSet()
+        return getFilteredDirectoryStudents(state).filter { it.studentId.uppercase() in presentIds }
+    }
+
+    fun getAbsentStudentsForFilter(state: PortalUiState = _uiState.value): List<StudentDirectoryItem> {
+        val presentIds = getPresentRecordsForDate(state).map { it.studentId.uppercase() }.toSet()
+        return getFilteredDirectoryStudents(state).filter { it.studentId.uppercase() !in presentIds }
+    }
+
+    fun recordQrAttendanceScan(
+        rawQrPayload: String,
+        method: String = "QR Camera"
+    ): Result<QrScanResultBanner> {
+        val state = _uiState.value
+        if (!state.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Only Master Admin, Director, or Teacher can scan QR attendance"))
+        }
+        val parsed = QrCodeHelper.decodeStudentQrPayload(rawQrPayload)
+            ?: return Result.failure(
+                IllegalArgumentException(
+                    if (state.isBangla) "অবৈধ QR কোড ডেটা" else "Invalid QR code payload"
+                )
+            )
+
+        val matchedStudent = state.studentsDirectory.firstOrNull { stu ->
+            (parsed.studentId.isNotBlank() && stu.studentId.equals(parsed.studentId, ignoreCase = true)) ||
+                (parsed.roll.isNotBlank() && parsed.className.isNotBlank() &&
+                    stu.roll.equals(parsed.roll, ignoreCase = true) &&
+                    stu.className.equals(parsed.className, ignoreCase = true))
+        } ?: return Result.failure(
+            IllegalArgumentException(
+                if (state.isBangla) "শিক্ষার্থী তালিকাভুক্ত নয় (${parsed.studentId.ifBlank { parsed.roll }})"
+                else "Student not found in directory (${parsed.studentId.ifBlank { parsed.roll }})"
+            )
+        )
+
+        val existingRecord = getScanRecordForStudentToday(matchedStudent.studentId, state)
+        if (existingRecord != null) {
+            val duplicateBanner = QrScanResultBanner(
+                studentId = matchedStudent.studentId,
+                studentNameBn = matchedStudent.nameBn,
+                studentNameEn = matchedStudent.nameEn,
+                className = matchedStudent.className,
+                groupName = matchedStudent.resolvedGroupName(),
+                roll = matchedStudent.roll,
+                guardianPhone = matchedStudent.emergencyPhone,
+                timestampLabel = existingRecord.timestampLabel,
+                isDuplicateToday = true
+            )
+            _uiState.update { it.copy(lastQrScanBanner = duplicateBanner) }
+            return Result.success(duplicateBanner)
+        }
+
+        val nowTime = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
+        val newRecord = AttendanceScanRecord(
+            id = "att_${matchedStudent.studentId}_${System.currentTimeMillis()}",
+            dateIso = state.qrAttendanceDateIso,
+            studentId = matchedStudent.studentId,
+            studentNameBn = matchedStudent.nameBn,
+            studentNameEn = matchedStudent.nameEn,
+            className = matchedStudent.className,
+            groupName = matchedStudent.resolvedGroupName(),
+            roll = matchedStudent.roll,
+            guardianPhone = matchedStudent.emergencyPhone,
+            status = QrAttendanceStatus.PRESENT,
+            timestampLabel = nowTime,
+            scanMethod = method
+        )
+        val banner = QrScanResultBanner(
+            studentId = matchedStudent.studentId,
+            studentNameBn = matchedStudent.nameBn,
+            studentNameEn = matchedStudent.nameEn,
+            className = matchedStudent.className,
+            groupName = matchedStudent.resolvedGroupName(),
+            roll = matchedStudent.roll,
+            guardianPhone = matchedStudent.emergencyPhone,
+            timestampLabel = nowTime,
+            isDuplicateToday = false
+        )
+
+        _uiState.update { current ->
+            current.copy(
+                attendanceScanRecords = listOf(newRecord) + current.attendanceScanRecords,
+                lastQrScanBanner = banner
+            )
+        }
+        return Result.success(banner)
+    }
+
+    fun markStudentManualAttendance(studentId: String, present: Boolean): Result<Unit> {
+        val state = _uiState.value
+        if (!state.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Only Master Admin, Director, or Teacher can update attendance"))
+        }
+        val student = state.studentsDirectory.firstOrNull { it.studentId.equals(studentId, ignoreCase = true) }
+            ?: return Result.failure(IllegalArgumentException("Student not found"))
+
+        if (present) {
+            return recordQrAttendanceScan(student.studentId, method = "Manual Toggle").map { }
+        } else {
+            _uiState.update { current ->
+                current.copy(
+                    attendanceScanRecords = current.attendanceScanRecords.filterNot {
+                        it.dateIso == current.qrAttendanceDateIso &&
+                            it.studentId.equals(student.studentId, ignoreCase = true)
+                    }
+                )
+            }
+            return Result.success(Unit)
+        }
+    }
+
+    fun updateSmsGatewayConfig(config: SmsGatewayConfig): Result<Unit> {
+        val state = _uiState.value
+        if (!state.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Only Master Admin, Director, or Teacher can configure SMS gateway"))
+        }
+        val cleanUrl = config.webhookUrl.trim()
+        if (cleanUrl.isNotEmpty() &&
+            !(cleanUrl.startsWith("https://", ignoreCase = true) || cleanUrl.startsWith("http://", ignoreCase = true))
+        ) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (state.isBangla) "ওয়েবহুক URL অবশ্যই http:// বা https:// দিয়ে শুরু হতে হবে"
+                    else "Webhook URL must start with https:// or http://"
+                )
+            )
+        }
+        _uiState.update { it.copy(smsGatewayConfig = config.copy(webhookUrl = cleanUrl)) }
+        return Result.success(Unit)
+    }
+
+    fun buildFormattedParentSms(
+        student: StudentDirectoryItem,
+        targetType: QrAttendanceStatus,
+        useBangla: Boolean,
+        timestampLabel: String? = null
+    ): String {
+        val state = _uiState.value
+        val cfg = state.smsGatewayConfig
+        val template = when (targetType) {
+            QrAttendanceStatus.ABSENT -> if (useBangla) cfg.templateAbsentBn else cfg.templateAbsentEn
+            QrAttendanceStatus.PRESENT -> if (useBangla) cfg.templatePresentBn else cfg.templatePresentEn
+        }
+        val group = student.resolvedGroupName()
+        val classDisplay = if (!group.isNullOrBlank()) "${student.className} ($group)" else student.className
+        val studentName = if (useBangla) student.nameBn else student.nameEn
+        val timeText = timestampLabel
+            ?: getScanRecordForStudentToday(student.studentId, state)?.timestampLabel
+            ?: SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
+
+        return template
+            .replace("{name}", studentName)
+            .replace("{class}", classDisplay)
+            .replace("{roll}", student.roll)
+            .replace("{date}", state.qrAttendanceDateIso)
+            .replace("{time}", timeText)
+    }
+
+    fun buildDefaultSmsAppPayload(
+        targetType: QrAttendanceStatus,
+        useBangla: Boolean,
+        singleStudentId: String? = null
+    ): Result<Pair<String, String>> {
+        val state = _uiState.value
+        if (!state.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Only authorized staff can send parent SMS"))
+        }
+        val targets = resolveSmsTargetStudents(state, targetType, singleStudentId)
+        if (targets.isEmpty()) {
+            return Result.failure(
+                IllegalStateException(
+                    if (state.isBangla) "কোনো প্রাপক শিক্ষার্থী পাওয়া যায়নি" else "No target students found"
+                )
+            )
+        }
+        val phones = targets.map { it.emergencyPhone.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(";")
+        if (phones.isEmpty()) {
+            return Result.failure(
+                IllegalStateException(
+                    if (state.isBangla) "অভিভাবকের ফোন নম্বর সংরক্ষিত নেই" else "No guardian phone numbers found"
+                )
+            )
+        }
+        val message = if (targets.size == 1) {
+            buildFormattedParentSms(targets.first(), targetType, useBangla)
+        } else {
+            val dateStr = state.qrAttendanceDateIso
+            when (targetType) {
+                QrAttendanceStatus.ABSENT -> if (useBangla) {
+                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান মোগলবাসা স্কুলে অনুপস্থিত রয়েছে। প্রয়োজনে শ্রেণি শিক্ষকের সাথে যোগাযোগ করুন।"
+                } else {
+                    "Dear Parent, your child is marked ABSENT at Mogolbasa School today ($dateStr). Please contact the class teacher if needed."
+                }
+                QrAttendanceStatus.PRESENT -> if (useBangla) {
+                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান নিরাপদে মোগলবাসা স্কুলে উপস্থিত হয়েছে।"
+                } else {
+                    "Dear Parent, your child arrived safely at Mogolbasa School today ($dateStr)."
+                }
+            }
+        }
+        return Result.success(phones to message)
+    }
+
+    fun dispatchBulkParentSms(
+        targetType: QrAttendanceStatus,
+        useBangla: Boolean,
+        singleStudentId: String? = null
+    ): Result<List<SmsDispatchLog>> {
+        val state = _uiState.value
+        if (!state.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Only Master Admin, Director, or Teacher can dispatch parent SMS"))
+        }
+        val targets = resolveSmsTargetStudents(state, targetType, singleStudentId)
+        if (targets.isEmpty()) {
+            return Result.failure(
+                IllegalStateException(
+                    if (state.isBangla) "পাঠানোর জন্য কোনো শিক্ষার্থী নেই" else "No students in target list"
+                )
+            )
+        }
+
+        val config = state.smsGatewayConfig
+        val webhook = config.webhookUrl.trim()
+        val nowLabel = SimpleDateFormat("hh:mm:ss a", Locale.ENGLISH).format(Date())
+
+        if (webhook.isEmpty()) {
+            val pendingLogs = targets.mapIndexed { idx, stu ->
+                val msg = buildFormattedParentSms(stu, targetType, useBangla)
+                SmsDispatchLog(
+                    id = "sms_${System.currentTimeMillis()}_$idx",
+                    studentId = stu.studentId,
+                    studentName = if (useBangla) stu.nameBn else stu.nameEn,
+                    recipientPhone = stu.emergencyPhone,
+                    messagePreview = msg,
+                    targetType = targetType,
+                    status = if (stu.emergencyPhone.isBlank()) SmsDeliveryStatus.FAILED else SmsDeliveryStatus.PENDING,
+                    channel = "SMS App Queue (No Webhook)",
+                    timestamp = nowLabel,
+                    errorNote = if (stu.emergencyPhone.isBlank()) "Missing guardian phone" else null
+                )
+            }
+            _uiState.update { it.copy(smsDispatchLogs = pendingLogs + it.smsDispatchLogs) }
+            return Result.success(pendingLogs)
+        }
+
+        _uiState.update { it.copy(isDispatchingSms = true) }
+        viewModelScope.launch {
+            val dispatched = withContext(Dispatchers.IO) {
+                targets.mapIndexed { idx, stu ->
+                    val phone = stu.emergencyPhone.trim()
+                    val msg = buildFormattedParentSms(stu, targetType, useBangla)
+                    if (phone.isEmpty()) {
+                        SmsDispatchLog(
+                            id = "sms_${System.currentTimeMillis()}_$idx",
+                            studentId = stu.studentId,
+                            studentName = if (useBangla) stu.nameBn else stu.nameEn,
+                            recipientPhone = "-",
+                            messagePreview = msg,
+                            targetType = targetType,
+                            status = SmsDeliveryStatus.FAILED,
+                            channel = "Webhook Gateway",
+                            timestamp = nowLabel,
+                            errorNote = "Missing guardian phone"
+                        )
+                    } else {
+                        sendWebhookSmsRequest(
+                            webhookUrl = webhook,
+                            apiKey = config.apiKey,
+                            senderId = config.senderId,
+                            student = stu,
+                            message = msg,
+                            targetType = targetType,
+                            timestampLabel = nowLabel,
+                            useBangla = useBangla,
+                            index = idx
+                        )
+                    }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    smsDispatchLogs = dispatched + it.smsDispatchLogs,
+                    isDispatchingSms = false
+                )
+            }
+        }
+        return Result.success(emptyList())
+    }
+
+    private fun resolveSmsTargetStudents(
+        state: PortalUiState,
+        targetType: QrAttendanceStatus,
+        singleStudentId: String?
+    ): List<StudentDirectoryItem> {
+        if (!singleStudentId.isNullOrBlank()) {
+            return state.studentsDirectory.filter { it.studentId.equals(singleStudentId, ignoreCase = true) }
+        }
+        return when (targetType) {
+            QrAttendanceStatus.PRESENT -> getPresentStudentsForFilter(state)
+            QrAttendanceStatus.ABSENT -> getAbsentStudentsForFilter(state)
+        }
+    }
+
+    private fun sendWebhookSmsRequest(
+        webhookUrl: String,
+        apiKey: String,
+        senderId: String,
+        student: StudentDirectoryItem,
+        message: String,
+        targetType: QrAttendanceStatus,
+        timestampLabel: String,
+        useBangla: Boolean,
+        index: Int
+    ): SmsDispatchLog {
+        return try {
+            val payload = JSONObject().apply {
+                put("to", student.emergencyPhone.trim())
+                put("message", message)
+                put("senderId", senderId.ifBlank { "MKGS-SCHOOL" })
+                put("studentId", student.studentId)
+                put("status", targetType.labelEn)
+            }.toString()
+
+            val body = payload.toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBuilder = Request.Builder()
+                .url(webhookUrl)
+                .post(body)
+            if (apiKey.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
+                reqBuilder.header("X-API-Key", apiKey.trim())
+            }
+            smsHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    SmsDispatchLog(
+                        id = "sms_${System.currentTimeMillis()}_$index",
+                        studentId = student.studentId,
+                        studentName = if (useBangla) student.nameBn else student.nameEn,
+                        recipientPhone = student.emergencyPhone,
+                        messagePreview = message,
+                        targetType = targetType,
+                        status = SmsDeliveryStatus.SENT,
+                        channel = "Webhook HTTP ${resp.code}",
+                        timestamp = timestampLabel
+                    )
+                } else {
+                    SmsDispatchLog(
+                        id = "sms_${System.currentTimeMillis()}_$index",
+                        studentId = student.studentId,
+                        studentName = if (useBangla) student.nameBn else student.nameEn,
+                        recipientPhone = student.emergencyPhone,
+                        messagePreview = message,
+                        targetType = targetType,
+                        status = SmsDeliveryStatus.FAILED,
+                        channel = "Webhook HTTP ${resp.code}",
+                        timestamp = timestampLabel,
+                        errorNote = "HTTP ${resp.code}"
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            SmsDispatchLog(
+                id = "sms_${System.currentTimeMillis()}_$index",
+                studentId = student.studentId,
+                studentName = if (useBangla) student.nameBn else student.nameEn,
+                recipientPhone = student.emergencyPhone,
+                messagePreview = message,
+                targetType = targetType,
+                status = SmsDeliveryStatus.FAILED,
+                channel = "Webhook Gateway",
+                timestamp = timestampLabel,
+                errorNote = e.message?.take(60) ?: "Network error"
+            )
+        }
+    }
 }
+
+private fun defaultTodayDateIso(): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
 
 private fun defaultNotifications() = listOf(
     NotificationEntry("n1", "২০২৬ শিক্ষাবর্ষের বার্ষিক পরীক্ষার রুটিন ও প্রবেশপত্র প্রকাশিত হয়েছে", "Annual Exam 2026 routine & admit cards published", "১০ মিনিট আগে", "10 mins ago", true),
@@ -1853,4 +2484,28 @@ private fun defaultClubs() = listOf(
     ClubItem("c2", "বিতর্ক ও সাহিত্য সংসদ", "Debate & Literary Society", "প্রতি বুধবার • দুপুর ২:০০", "Wed • 2:00 PM", 48, false),
     ClubItem("c3", "স্কাউট ও গার্লস গাইড দল", "Scout & Girls Guide Troop", "প্রতি শনিবার • সকাল ৮:৩০", "Sat • 8:30 AM", 82, false),
     ClubItem("c4", "বাগান ও পরিবেশ ক্লাব", "Garden & Eco Club", "প্রতি সোমবার • বিকাল ৩:০০", "Mon • 3:00 PM", 53, true)
+)
+
+private fun defaultAdmissionTrackingRecords() = listOf(
+    AdmissionTrackingRecord(
+        trackingId = "ADM-2026-4102",
+        studentName = "আয়েশা সিদ্দিকা / Ayesha Siddika",
+        applyingClass = "Class 6",
+        guardianName = "মো: শহিদুল ইসলাম",
+        phone = "+880 1711-224466",
+        submittedAt = "22 Nov 2026",
+        statusEn = "Approved • Admission Test Scheduled",
+        statusBn = "অনুমোদিত • ভর্তি পরীক্ষার তারিখ নির্ধারিত"
+    ),
+    AdmissionTrackingRecord(
+        trackingId = "ADM-2026-4118",
+        studentName = "তানভীর হাসান / Tanvir Hasan",
+        applyingClass = "Class 9",
+        groupName = "Science",
+        guardianName = "মো: কামরুজ্জামান",
+        phone = "+880 1812-335577",
+        submittedAt = "25 Nov 2026",
+        statusEn = "Under Review",
+        statusBn = "পর্যালোচনাধীন"
+    )
 )

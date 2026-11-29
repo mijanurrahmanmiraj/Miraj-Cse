@@ -1,9 +1,6 @@
 package com.example
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -31,11 +28,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.FirestoreSyncRepository
+import com.example.model.APP_VERSION
 import com.example.model.ActiveModal
 import com.example.model.AdmitCardItem
 import com.example.model.BottomTab
 import com.example.model.ExamRoutineItem
+import com.example.model.FeePaymentReceipt
 import com.example.model.PortalPreviewRecord
+import com.example.model.StudentDirectoryItem
 import com.example.model.StudentResultItem
 import com.example.model.SyllabusItem
 import com.example.ui.components.*
@@ -180,6 +180,55 @@ fun SchoolPortalApp(
         handlePdfPrint("${safeCategory}_${safeClass}_Roll_${preview.rollNumber}", bytes)
     }
 
+    fun downloadBlankAdmissionPdf(selectedClass: String?, selectedGroup: String?) {
+        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup)
+        val clsTag = (selectedClass ?: "General").replace(" ", "_")
+        handlePdfDownload("Blank_Admission_Form_${clsTag}.pdf", bytes, chooseLocation = false)
+    }
+
+    fun printBlankAdmissionPdf(selectedClass: String?, selectedGroup: String?) {
+        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup)
+        handlePdfPrint("Blank_Admission_Form", bytes)
+    }
+
+    fun downloadFeeReceiptPdf(receipt: FeePaymentReceipt) {
+        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt)
+        val safeId = receipt.receiptNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        handlePdfDownload("Fee_Receipt_${safeId}.pdf", bytes, chooseLocation = false)
+    }
+
+    fun printFeeReceiptPdf(receipt: FeePaymentReceipt) {
+        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt)
+        handlePdfPrint("Fee_Receipt_${receipt.receiptNo}", bytes)
+    }
+
+    fun downloadStudentQrIdCardPdf(student: StudentDirectoryItem) {
+        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student)
+        val safeId = student.studentId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        handlePdfDownload("QR_ID_Card_${safeId}.pdf", bytes, chooseLocation = false)
+    }
+
+    fun printStudentQrIdCardPdf(student: StudentDirectoryItem) {
+        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student)
+        handlePdfPrint("QR_ID_Card_${student.studentId}", bytes)
+    }
+
+    fun launchDefaultSmsApp(phonesCsv: String, messageBody: String) {
+        val cleanPhones = phonesCsv.trim()
+        if (cleanPhones.isEmpty()) {
+            showToastMessage(if (uiState.isBangla) "কোনো ফোন নম্বর পাওয়া যায়নি" else "No phone numbers available")
+            return
+        }
+        val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$cleanPhones")).apply {
+            putExtra("sms_body", messageBody)
+        }
+        try {
+            context.startActivity(smsIntent)
+        } catch (_: ActivityNotFoundException) {
+            showToastMessage(if (uiState.isBangla) "ডিভাইসে SMS অ্যাপ পাওয়া যায়নি" else "Default SMS app unavailable on device")
+        }
+    }
+
     // Photo Pickers (Zero-permission Android Photo Picker)
     val principalPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -245,22 +294,6 @@ fun SchoolPortalApp(
         }
     }
 
-    fun copyDeveloperInfo() {
-        val dev = uiState.developerInfo
-        val text = buildString {
-            appendLine(if (uiState.isBangla) dev.titleBn else dev.titleEn)
-            appendLine(if (uiState.isBangla) dev.nameBn else dev.nameEn)
-            appendLine(if (uiState.isBangla) dev.roleBn else dev.roleEn)
-            appendLine(if (uiState.isBangla) dev.departmentBn else dev.departmentEn)
-            append(dev.version)
-        }
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Developer Info", text))
-        showToastMessage(
-            if (uiState.isBangla) "ডেভেলপার পরিচিতি ক্লিপবোর্ডে কপি করা হয়েছে!" else "Developer info copied to clipboard!"
-        )
-    }
-
     fun shareApp() {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -268,9 +301,9 @@ fun SchoolPortalApp(
             putExtra(
                 Intent.EXTRA_TEXT,
                 if (uiState.isBangla) {
-                    "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল স্মার্ট পোর্টাল অ্যাপ (${uiState.developerInfo.version})"
+                    "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল স্মার্ট পোর্টাল অ্যাপ ($APP_VERSION)"
                 } else {
-                    "Mogolbasa Kindergarten & Garden School Smart Portal App (${uiState.developerInfo.version})"
+                    "Mogolbasa Kindergarten & Garden School Smart Portal App ($APP_VERSION)"
                 }
             )
         }
@@ -388,12 +421,13 @@ fun SchoolPortalApp(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
-                                    onCopyDeveloperInfo = { copyDeveloperInfo() },
                                     onOpenMap = { openMap(it) },
                                     onDialPhone = { dialPhone(it) },
                                     onSendEmail = { sendEmail(it) },
                                     onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
-                                    onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) }
+                                    onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) },
+                                    onDownloadBlankAdmissionPdf = { cls, grp -> downloadBlankAdmissionPdf(cls, grp) },
+                                    onPrintBlankAdmissionPdf = { cls, grp -> printBlankAdmissionPdf(cls, grp) }
                                 )
 
                                 BottomTab.ACADEMIC -> AcademicTabScreen(
@@ -426,6 +460,11 @@ fun SchoolPortalApp(
                                     },
                                     onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
                                     onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) },
+                                    onDownloadBlankAdmissionPdf = { cls, grp -> downloadBlankAdmissionPdf(cls, grp) },
+                                    onPrintBlankAdmissionPdf = { cls, grp -> printBlankAdmissionPdf(cls, grp) },
+                                    onDownloadQrIdCardPdf = { stu -> downloadStudentQrIdCardPdf(stu) },
+                                    onPrintQrIdCardPdf = { stu -> printStudentQrIdCardPdf(stu) },
+                                    onLaunchSmsApp = { phones, body -> launchDefaultSmsApp(phones, body) },
                                     onShowMessage = { showToastMessage(it) }
                                 )
 
@@ -455,6 +494,7 @@ fun SchoolPortalApp(
 
                                 BottomTab.ADMISSION_FEES -> AdmissionFeesTabScreen(
                                     uiState = uiState,
+                                    viewModel = viewModel,
                                     onOpenModal = { viewModel.openModal(it) },
                                     onPayFee = { feeId ->
                                         viewModel.payFee(feeId).onSuccess {
@@ -464,7 +504,12 @@ fun SchoolPortalApp(
                                         }.onFailure { err ->
                                             showToastMessage(err.message ?: "Admin access required")
                                         }
-                                    }
+                                    },
+                                    onDownloadBlankAdmissionPdf = { cls, grp -> downloadBlankAdmissionPdf(cls, grp) },
+                                    onPrintBlankAdmissionPdf = { cls, grp -> printBlankAdmissionPdf(cls, grp) },
+                                    onDownloadFeeReceiptPdf = { receipt -> downloadFeeReceiptPdf(receipt) },
+                                    onPrintFeeReceiptPdf = { receipt -> printFeeReceiptPdf(receipt) },
+                                    onShowMessage = { showToastMessage(it) }
                                 )
 
                                 BottomTab.NOTICE -> NoticeTabScreen(
@@ -503,6 +548,13 @@ fun SchoolPortalApp(
                         },
                         onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
                         onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) },
+                        onDownloadBlankAdmissionPdf = { cls, grp -> downloadBlankAdmissionPdf(cls, grp) },
+                        onPrintBlankAdmissionPdf = { cls, grp -> printBlankAdmissionPdf(cls, grp) },
+                        onDownloadFeeReceiptPdf = { receipt -> downloadFeeReceiptPdf(receipt) },
+                        onPrintFeeReceiptPdf = { receipt -> printFeeReceiptPdf(receipt) },
+                        onDownloadQrIdCardPdf = { stu -> downloadStudentQrIdCardPdf(stu) },
+                        onPrintQrIdCardPdf = { stu -> printStudentQrIdCardPdf(stu) },
+                        onLaunchSmsApp = { phones, body -> launchDefaultSmsApp(phones, body) },
                         onShowMessage = { showToastMessage(it) }
                     )
                 }

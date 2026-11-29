@@ -47,6 +47,13 @@ fun PortalModalHost(
     onPrintAdmitCardPdf: (AdmitCardItem, List<ExamRoutineItem>) -> Unit,
     onDownloadPortalPdf: (PortalPreviewRecord) -> Unit,
     onPrintPortalPdf: (PortalPreviewRecord) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit,
+    onDownloadFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
+    onPrintFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
+    onDownloadQrIdCardPdf: (StudentDirectoryItem) -> Unit,
+    onPrintQrIdCardPdf: (StudentDirectoryItem) -> Unit,
+    onLaunchSmsApp: (String, String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     if (uiState.activeModal == ActiveModal.NONE) return
@@ -82,22 +89,54 @@ fun PortalModalHost(
                 ActiveModal.EDIT_STATS -> EditStatsModalContent(uiState, viewModel, onShowMessage)
                 ActiveModal.EDIT_PRINCIPAL -> EditPrincipalModalContent(uiState, viewModel, onPickPrincipalPhoto, onShowMessage)
                 ActiveModal.EDIT_CONTACT -> EditContactModalContent(uiState, viewModel, onShowMessage)
-                ActiveModal.ADMISSION_FORM -> AdmissionFormModalContent(uiState, viewModel, onShowMessage)
+                ActiveModal.ADMISSION_FORM -> AdmissionFormModalContent(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onDownloadBlankAdmissionPdf = onDownloadBlankAdmissionPdf,
+                    onPrintBlankAdmissionPdf = onPrintBlankAdmissionPdf,
+                    onShowMessage = onShowMessage
+                )
                 ActiveModal.NOTICE_BOARD -> NoticeBoardModalContent(uiState, viewModel, onShowMessage)
                 ActiveModal.STUDENT_PROFILE -> StudentProfileModalContent(uiState, viewModel, onDialPhone, onShowMessage)
                 ActiveModal.BLOOD_CARD -> BloodCardModalContent(uiState, viewModel, onDialPhone)
                 ActiveModal.BLOOD_DONORS -> BloodDonorsModalContent(uiState, viewModel, onDialPhone, onShowMessage)
-                ActiveModal.RESULT_SEARCH -> ResultSearchModalContent(uiState, viewModel, onDownloadPortalPdf, onPrintPortalPdf)
+                ActiveModal.RESULT_SEARCH -> ResultSearchModalContent(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onDownloadPortalPdf = onDownloadPortalPdf,
+                    onPrintPortalPdf = onPrintPortalPdf,
+                    onDownloadBlankAdmissionPdf = onDownloadBlankAdmissionPdf,
+                    onPrintBlankAdmissionPdf = onPrintBlankAdmissionPdf
+                )
                 ActiveModal.ACADEMIC_CALENDAR -> AcademicCalendarModalContent(uiState)
                 ActiveModal.EXAM_ROUTINE -> ExamRoutineModalContent(uiState, viewModel)
                 ActiveModal.SYLLABUS -> SyllabusQuickModalContent(uiState, viewModel)
                 ActiveModal.ADMIT_CARD -> AdmitCardModalContent(uiState, viewModel, onDownloadAdmitCardPdf, onPrintAdmitCardPdf)
                 ActiveModal.E_LIBRARY -> ELibraryModalContent(uiState, onShowMessage)
-                ActiveModal.FEES_PAYMENT -> FeesPaymentModalContent(uiState, viewModel, onShowMessage)
+                ActiveModal.FEES_PAYMENT -> FeesPaymentModalContent(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onDownloadFeeReceiptPdf = onDownloadFeeReceiptPdf,
+                    onPrintFeeReceiptPdf = onPrintFeeReceiptPdf,
+                    onShowMessage = onShowMessage
+                )
                 ActiveModal.CLUBS -> ClubsModalContent(uiState, viewModel)
                 ActiveModal.EMERGENCY_HELPDESK -> EmergencyHelpdeskModalContent(uiState, onDialPhone)
                 ActiveModal.FULL_PRINCIPAL_MESSAGE -> FullPrincipalMessageContent(uiState)
                 ActiveModal.INQUIRY_FORM -> InquiryFormModalContent(uiState, viewModel, onShowMessage)
+                ActiveModal.QR_ATTENDANCE -> {
+                    ModalHeader(
+                        if (isBn) "স্মার্ট QR আইডি ও অটো উপস্থিতি" else "Smart QR ID Card & Auto Attendance"
+                    ) { viewModel.closeModal() }
+                    SmartQrAttendanceSection(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onDownloadQrIdCardPdf = onDownloadQrIdCardPdf,
+                        onPrintQrIdCardPdf = onPrintQrIdCardPdf,
+                        onLaunchSmsApp = onLaunchSmsApp,
+                        onShowMessage = onShowMessage
+                    )
+                }
                 ActiveModal.NONE -> Unit
             }
         }
@@ -267,17 +306,18 @@ private fun ControlPanelModalContent(
     val ext = LocalPortalColors.current
     val isBn = uiState.isBangla
     val user = uiState.currentUser
-    ModalHeader(if (isBn) "পোর্টাল কন্ট্রোল ও এডিট প্যানেল" else "Portal Control & Edit Panel") {
-        viewModel.closeModal()
-    }
 
     if (user == null || !uiState.isStaffOrAdmin) {
-        Text(
-            text = if (isBn) "শুধুমাত্র অনুমোদিত অ্যাডমিন বা শিক্ষক প্রবেশ করতে পারবেন।" else "Authorized Admin or Teacher sign-in required.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = ext.roseAccent
+        ControlAdminLoginModalContent(
+            uiState = uiState,
+            viewModel = viewModel,
+            onShowMessage = onShowMessage
         )
         return
+    }
+
+    ModalHeader(if (isBn) "পোর্টাল কন্ট্রোল ও এডিট প্যানেল" else "Portal Control & Edit Panel") {
+        viewModel.closeModal()
     }
 
     // Active 3-Tier Admin Role Banner
@@ -401,6 +441,11 @@ private fun ControlPanelModalContent(
         onClick = { viewModel.openModal(ActiveModal.NOTICE_BOARD) }
     )
     ControlActionItem(
+        icon = Icons.Rounded.QrCodeScanner,
+        title = if (isBn) "স্মার্ট QR আইডি কার্ড ও অটো উপস্থিতি / SMS" else "Smart QR ID Card & Auto Attendance / SMS",
+        onClick = { viewModel.openModal(ActiveModal.QR_ATTENDANCE) }
+    )
+    ControlActionItem(
         icon = Icons.Rounded.Badge,
         title = if (isBn) "প্রবেশপত্র (Admit Card) পরিচালনা" else "Manage Admit Cards",
         onClick = {
@@ -431,21 +476,6 @@ private fun ControlPanelModalContent(
             onClick = { viewModel.openModal(ActiveModal.EDIT_CONTACT) }
         )
     }
-
-    Spacer(modifier = Modifier.height(4.dp))
-    DeveloperInfoCard(
-        developer = uiState.developerInfo,
-        isBangla = isBn,
-        onCopyClick = {
-            onShowMessage(
-                if (isBn) {
-                    "${uiState.developerInfo.titleBn}: ${uiState.developerInfo.nameBn} (${uiState.developerInfo.roleBn}, ${uiState.developerInfo.departmentBn})"
-                } else {
-                    "${uiState.developerInfo.titleEn}: ${uiState.developerInfo.nameEn} (${uiState.developerInfo.roleEn}, ${uiState.developerInfo.departmentEn})"
-                }
-            )
-        }
-    )
 }
 
 @Composable
@@ -637,6 +667,8 @@ private fun EditContactModalContent(
 private fun AdmissionFormModalContent(
     uiState: PortalUiState,
     viewModel: PortalViewModel,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val ext = LocalPortalColors.current
@@ -667,6 +699,68 @@ private fun AdmissionFormModalContent(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(10.dp)
         )
+    }
+
+    // Blank Printable Admission Form PDF Download + Print (open to everyone)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ext.emeraldTint,
+        border = BorderStroke(1.dp, ext.emerald.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = if (isBn) "খালি ভর্তি ফরম (অফলাইন / প্রিন্টের জন্য)" else "Blank Printable Admission Form (PDF)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        onDownloadBlankAdmissionPdf(
+                            selectedClass,
+                            if (selectedClass == "Class 9") selectedGroup else null
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ext.emerald, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 46.dp)
+                        .testTag("modal_download_blank_admission_pdf")
+                ) {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isBn) "Download Blank Admission Form (PDF)" else "Download Blank Admission Form (PDF)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        onPrintBlankAdmissionPdf(
+                            selectedClass,
+                            if (selectedClass == "Class 9") selectedGroup else null
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 46.dp)
+                        .testTag("modal_print_blank_admission_pdf")
+                ) {
+                    Icon(Icons.Rounded.Print, contentDescription = if (isBn) "প্রিন্ট" else "Print", modifier = Modifier.size(16.dp))
+                }
+            }
+        }
     }
 
     if (!uiState.canEditWebsiteAndFinancials) {
@@ -1540,7 +1634,9 @@ private fun ResultSearchModalContent(
     uiState: PortalUiState,
     viewModel: PortalViewModel,
     onDownloadPortalPdf: (PortalPreviewRecord) -> Unit,
-    onPrintPortalPdf: (PortalPreviewRecord) -> Unit
+    onPrintPortalPdf: (PortalPreviewRecord) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit,
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit
 ) {
     val isBn = uiState.isBangla
     ModalHeader(if (isBn) "শিক্ষার্থী একাডেমিক পোর্টাল" else "Student Academic Portal") { viewModel.closeModal() }
@@ -1549,7 +1645,9 @@ private fun ResultSearchModalContent(
         uiState = uiState,
         viewModel = viewModel,
         onDownloadPdf = onDownloadPortalPdf,
-        onPrintPdf = onPrintPortalPdf
+        onPrintPdf = onPrintPortalPdf,
+        onDownloadBlankAdmissionPdf = onDownloadBlankAdmissionPdf,
+        onPrintBlankAdmissionPdf = onPrintBlankAdmissionPdf
     )
 }
 
@@ -1640,11 +1738,27 @@ private fun ELibraryModalContent(uiState: PortalUiState, onShowMessage: (String)
 private fun FeesPaymentModalContent(
     uiState: PortalUiState,
     viewModel: PortalViewModel,
+    onDownloadFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
+    onPrintFeeReceiptPdf: (FeePaymentReceipt) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val ext = LocalPortalColors.current
     val isBn = uiState.isBangla
     ModalHeader(if (isBn) "ফি ও বেতন বিবরণী" else "Fees & Payment") { viewModel.closeModal() }
+
+    StudentFeePaymentSectionCard(
+        uiState = uiState,
+        viewModel = viewModel,
+        onDownloadFeeReceiptPdf = onDownloadFeeReceiptPdf,
+        onPrintFeeReceiptPdf = onPrintFeeReceiptPdf,
+        onShowMessage = onShowMessage
+    )
+
+    Text(
+        text = if (isBn) "পূর্বনির্ধারিত ফি বিবরণী" else "Account Fee Ledger",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold
+    )
 
     uiState.feeRecords.forEach { fee ->
         Surface(shape = RoundedCornerShape(14.dp), color = ext.subtleSurface, border = BorderStroke(1.dp, ext.cardBorder), modifier = Modifier.fillMaxWidth()) {

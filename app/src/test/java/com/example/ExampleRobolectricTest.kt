@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.SchoolRepository
 import com.example.model.*
 import com.example.util.PdfDocumentManager
+import com.example.util.QrCodeHelper
 import com.example.viewmodel.PortalViewModel
 import org.junit.Assert.*
 import org.junit.Test
@@ -435,7 +436,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app master lock screen gates entry with 10-digit passcode and developer info is accurate`() {
+    fun `app master lock screen gates entry with 10-digit passcode and developer info is removed`() {
         val vm = PortalViewModel()
         assertFalse(vm.uiState.value.isAppUnlocked)
 
@@ -453,12 +454,7 @@ class ExampleRobolectricTest {
         vm.lockApp()
         assertFalse(vm.uiState.value.isAppUnlocked)
 
-        // Developer Info matches required details and is distinct from Master Admin credentials
-        val dev = vm.uiState.value.developerInfo
-        assertEquals("App Developer", dev.titleEn)
-        assertEquals("MIJANUR RAHMAN MIRAJ", dev.nameEn)
-        assertEquals("CSE 2ND YEAR", dev.roleEn)
-        assertEquals("UNIVERSITY OF RAJSHAHI", dev.departmentEn)
+        assertTrue(APP_VERSION.isNotBlank())
     }
 
     @Test
@@ -590,4 +586,204 @@ class ExampleRobolectricTest {
         val resultPdf = PdfDocumentManager.generatePortalPreviewPdf(context, resultPreview)
         assertEquals("%PDF", String(resultPdf.take(4).toByteArray()))
     }
+
+    @Test
+    fun `blank admission form pdf generates valid pdf without roll number`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val generalBlank = PdfDocumentManager.generateBlankAdmissionFormPdf(context, null, null)
+        val class9Blank = PdfDocumentManager.generateBlankAdmissionFormPdf(context, "Class 9", "Science")
+
+        listOf(generalBlank, class9Blank).forEach { bytes ->
+            assertTrue("Blank admission PDF should not be empty", bytes.size > 500)
+            assertEquals("%PDF", String(bytes.take(4).toByteArray()))
+        }
+    }
+
+    @Test
+    fun `fees payment module calculates live total validates inputs creates bkash nagad rocket receipts and pdf`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = PortalViewModel()
+
+        // Catalog has all 8 fee items
+        assertEquals(8, DEFAULT_SCHOOL_FEE_CATALOG.size)
+
+        // Conditional Group for Class 9
+        vm.selectFeePortalClass("Class 9")
+        assertEquals("Science", vm.uiState.value.feePortalGroup)
+        vm.selectFeePortalGroup("Commerce")
+        assertEquals("Commerce", vm.uiState.value.feePortalGroup)
+        vm.selectFeePortalClass("Class 6")
+        assertNull(vm.uiState.value.feePortalGroup)
+
+        // Live total calculation when selecting items
+        vm.selectFeePortalClass("Class 9")
+        vm.selectFeePortalGroup("Humanities")
+        vm.toggleFeeCatalogItem("fee_session") // fee_monthly (800) + fee_session (1500) = 2300
+        assertEquals(2300, vm.calculateSelectedFeesTotal())
+
+        // Missing student roll/name fails
+        vm.updateFeeRollOrNameInput("")
+        assertTrue(vm.confirmMobileFeePayment("TXN987654").isFailure)
+
+        // Short/blank TrxID fails
+        vm.updateFeeRollOrNameInput("104 - Tanvir")
+        assertTrue(vm.confirmMobileFeePayment("12").isFailure)
+
+        // Valid bKash / Nagad / Rocket confirmation creates receipt and PDF
+        vm.selectPaymentMethod(MobilePaymentMethod.NAGAD)
+        val receiptRes = vm.confirmMobileFeePayment("NGD99887766")
+        assertTrue(receiptRes.isSuccess)
+        val receipt = receiptRes.getOrThrow()
+        assertEquals(MobilePaymentMethod.NAGAD, receipt.paymentMethod)
+        assertEquals(2300, receipt.totalAmountBdt)
+        assertEquals("Class 9", receipt.className)
+        assertEquals("Humanities", receipt.groupName)
+        assertTrue(vm.uiState.value.feePaymentReceipts.any { it.receiptNo == receipt.receiptNo })
+
+        val receiptPdf = PdfDocumentManager.generateFeeReceiptPdf(context, receipt)
+        assertTrue(receiptPdf.size > 500)
+        assertEquals("%PDF", String(receiptPdf.take(4).toByteArray()))
+    }
+
+    @Test
+    fun `control admin login enforces matching 3 tier role and stays in control panel modal`() {
+        val vm = PortalViewModel()
+        vm.openModal(ActiveModal.CONTROL_PANEL)
+
+        // Teacher cannot log into Panel 1 (Director) or Master Admin card
+        assertTrue(vm.loginForAdminPanel(UserRole.DIRECTOR, "teacher2000", "56832006").isFailure)
+        assertTrue(vm.loginForAdminPanel(UserRole.MASTER_ADMIN, "teacher2000", "56832006").isFailure)
+        assertFalse(vm.uiState.value.isLoggedIn)
+
+        // Teacher logs in on Teacher Panel card and stays in CONTROL_PANEL
+        assertTrue(vm.loginForAdminPanel(UserRole.TEACHER, "teacher2000", "56832006").isSuccess)
+        assertTrue(vm.uiState.value.isTeacher)
+        assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
+        vm.logout()
+
+        // Director logs in on Panel 1
+        vm.openModal(ActiveModal.CONTROL_PANEL)
+        assertTrue(vm.loginForAdminPanel(UserRole.DIRECTOR, "porichalok2000", "56832006").isSuccess)
+        assertTrue(vm.uiState.value.isDirector)
+        assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
+        vm.logout()
+
+        // Master Admin logs in on Master card
+        vm.openModal(ActiveModal.CONTROL_PANEL)
+        assertTrue(vm.loginForAdminPanel(UserRole.MASTER_ADMIN, "mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.uiState.value.isMasterAdmin)
+        assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
+    }
+
+    @Test
+    fun `smart qr id card generator encodes class 9 group guardian phone and builds pdf`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val class9Student = StudentDirectoryItem(
+            id = "s9",
+            studentId = "MKGS-2026-909",
+            nameBn = "আরিফ ইসলাম",
+            nameEn = "Arif Islam",
+            className = "Class 9",
+            classBn = "৯ম শ্রেণি",
+            classEn = "Class 9",
+            section = "Science",
+            roll = "909",
+            bloodGroup = "O+",
+            gpa = "5.00",
+            guardianNameBn = "কামাল ইসলাম",
+            guardianNameEn = "Kamal Islam",
+            emergencyPhone = "+880 1711-998877",
+            groupName = "Science"
+        )
+
+        val payload = QrCodeHelper.encodeStudentQrPayload(class9Student)
+        val decoded = QrCodeHelper.decodeStudentQrPayload(payload)
+        assertNotNull(decoded)
+        assertEquals("MKGS-2026-909", decoded?.studentId)
+        assertEquals("Class 9", decoded?.className)
+        assertEquals("Science", decoded?.groupName)
+        assertEquals("909", decoded?.roll)
+        assertEquals("+880 1711-998877", decoded?.guardianPhone)
+
+        val qrBmp = QrCodeHelper.generateQrBitmap(payload, 256)
+        assertEquals(256, qrBmp.width)
+        assertEquals(256, qrBmp.height)
+
+        val idCardPdf = PdfDocumentManager.generateStudentQrIdCardPdf(context, class9Student)
+        assertTrue("QR ID Card PDF should not be empty", idCardPdf.size > 500)
+        assertEquals("%PDF", String(idCardPdf.take(4).toByteArray()))
+    }
+
+    @Test
+    fun `qr attendance prevents duplicate same-day scans enforces staff rbac and dispatches parent sms`() {
+        val vm = PortalViewModel()
+        val guestProbePayload = "MKGS-2026-104"
+
+        // 1. Guest & Student are strictly blocked from scanning QR, editing SMS gateway, or dispatching SMS
+        assertTrue(vm.recordQrAttendanceScan(guestProbePayload).exceptionOrNull() is SecurityException)
+        assertTrue(vm.dispatchBulkParentSms(QrAttendanceStatus.ABSENT, useBangla = false).exceptionOrNull() is SecurityException)
+        assertTrue(vm.buildDefaultSmsAppPayload(QrAttendanceStatus.ABSENT, useBangla = false).exceptionOrNull() is SecurityException)
+
+        vm.openModal(ActiveModal.QR_ATTENDANCE)
+        assertEquals(ActiveModal.LOGIN, vm.uiState.value.activeModal)
+
+        // Student login still blocked
+        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.resetUserPasswordByMaster("uid_student_104", "StudentPass#104").isSuccess)
+        vm.logout()
+        assertTrue(vm.login("student104", "StudentPass#104").isSuccess)
+        assertTrue(vm.recordQrAttendanceScan(guestProbePayload).exceptionOrNull() is SecurityException)
+        assertTrue(vm.dispatchBulkParentSms(QrAttendanceStatus.ABSENT, useBangla = true).exceptionOrNull() is SecurityException)
+        vm.logout()
+
+        // 2. Teacher logs in -> allowed to scan QR & manage attendance + SMS
+        assertTrue(vm.login("teacher2000", "56832006").isSuccess)
+        val firstStudent = vm.uiState.value.studentsDirectory.first()
+        val qrPayload = QrCodeHelper.encodeStudentQrPayload(firstStudent)
+        val totalStudents = vm.getFilteredDirectoryStudents().size
+        assertEquals(totalStudents, vm.getAbsentStudentsForFilter().size)
+        assertEquals(0, vm.getPresentStudentsForFilter().size)
+
+        // First QR scan marks Present with timestamp
+        val scan1 = vm.recordQrAttendanceScan(qrPayload)
+        assertTrue(scan1.isSuccess)
+        assertFalse(scan1.getOrThrow().isDuplicateToday)
+        assertTrue(scan1.getOrThrow().timestampLabel.isNotBlank())
+        assertEquals(1, vm.getPresentStudentsForFilter().size)
+        assertEquals(totalStudents - 1, vm.getAbsentStudentsForFilter().size)
+
+        // Second scan on same date does not duplicate Present record
+        val scan2 = vm.recordQrAttendanceScan(qrPayload)
+        assertTrue(scan2.isSuccess)
+        assertTrue(scan2.getOrThrow().isDuplicateToday)
+        assertEquals(1, vm.getPresentRecordsForDate().size)
+
+        // Gateway config rejects unsafe URL schemes and accepts HTTPS
+        assertTrue(
+            vm.updateSmsGatewayConfig(SmsGatewayConfig(webhookUrl = "javascript:alert(1)")).isFailure
+        )
+        assertTrue(
+            vm.updateSmsGatewayConfig(SmsGatewayConfig(webhookUrl = "")).isSuccess
+        )
+
+        // Formatted SMS message substitutes placeholders cleanly
+        val absentMsgBn = vm.buildFormattedParentSms(
+            student = vm.getAbsentStudentsForFilter().first(),
+            targetType = QrAttendanceStatus.ABSENT,
+            useBangla = true
+        )
+        assertTrue(absentMsgBn.contains(vm.getAbsentStudentsForFilter().first().roll))
+
+        // Dispatch Absent SMS logs & Default SMS App payload
+        val absentLogs = vm.dispatchBulkParentSms(QrAttendanceStatus.ABSENT, useBangla = true)
+        assertTrue(absentLogs.isSuccess)
+        assertEquals(totalStudents - 1, absentLogs.getOrThrow().size)
+        assertTrue(absentLogs.getOrThrow().all { it.status == SmsDeliveryStatus.PENDING })
+
+        val smsAppPayload = vm.buildDefaultSmsAppPayload(QrAttendanceStatus.ABSENT, useBangla = false)
+        assertTrue(smsAppPayload.isSuccess)
+        assertTrue(smsAppPayload.getOrThrow().first.isNotBlank())
+        assertTrue(smsAppPayload.getOrThrow().second.contains("ABSENT"))
+    }
 }
+

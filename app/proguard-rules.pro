@@ -25,3 +25,15 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
+# CameraX, ML Kit Barcode Scanning, ZXing & OkHttp R8 rules
+-keep class androidx.camera.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+
+

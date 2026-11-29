@@ -170,7 +170,8 @@ fun GoogleSignInButton(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     isBangla: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelText: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -220,7 +221,7 @@ fun GoogleSignInButton(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (isBangla) "গুগল দিয়ে সাইন ইন করুন (Sign in with Google)" else "Sign in with Google",
+                text = labelText ?: if (isBangla) "গুগল দিয়ে সাইন ইন করুন (Sign in with Google)" else "Sign in with Google",
                 fontWeight = FontWeight.Bold
             )
         }

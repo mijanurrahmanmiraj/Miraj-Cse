@@ -86,7 +86,8 @@ enum class ActiveModal {
     CLUBS,
     EMERGENCY_HELPDESK,
     FULL_PRINCIPAL_MESSAGE,
-    INQUIRY_FORM
+    INQUIRY_FORM,
+    QR_ATTENDANCE
 }
 
 enum class UserRole(
@@ -235,20 +236,7 @@ data class PrincipalInfo(
     val customPhotoUri: Uri? = null
 )
 
-data class DeveloperInfo(
-    val titleBn: String = "App Developer",
-    val titleEn: String = "App Developer",
-    val nameBn: String = "MIJANUR RAHMAN MIRAJ",
-    val nameEn: String = "MIJANUR RAHMAN MIRAJ",
-    val roleBn: String = "CSE 2ND YEAR",
-    val roleEn: String = "CSE 2ND YEAR",
-    val version: String = "v2.5.1 (Build 2026.11)",
-    val descriptionBn: String = "দ্রুতগতির মোবাইল-ফার্স্ট ক্যাম্পাস ব্যবস্থাপনা, লাইভ নোটিশ, ভর্তি, রুটিন, সিলেবাস, ফলাফল ও প্রবেশপত্রের জন্য নির্মিত অফিশিয়াল স্কুল পোর্টাল।",
-    val descriptionEn: String = "Official mobile-first campus portal engineered for admissions, exam routines, syllabus, results, admit cards, and blood donor support.",
-    val departmentBn: String = "UNIVERSITY OF RAJSHAHI",
-    val departmentEn: String = "UNIVERSITY OF RAJSHAHI",
-    val supportEmail: String = "tech@mogolbasaschool.edu.bd"
-)
+const val APP_VERSION = "v2.6.0 (Build 2026.11)"
 
 data class ContactInfo(
     val addressBn: String = "মোগলবাসা বাজার রোড, সদর, কুড়িগ্রাম - ৫৬০০",
@@ -482,8 +470,22 @@ data class StudentDirectoryItem(
     val academicYear: String = "2026",
     val photoUri: String? = null,
     val status: String = "Active",
-    val userId: String = ""
-)
+    val userId: String = "",
+    val groupName: String? = null
+) {
+    fun resolvedGroupName(): String? {
+        if (!className.equals("Class 9", ignoreCase = true)) return null
+        val explicit = groupName?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicit != null) return explicit
+        return when {
+            section.equals("Science", ignoreCase = true) -> "Science"
+            section.equals("Humanities", ignoreCase = true) -> "Humanities"
+            section.equals("Commerce", ignoreCase = true) -> "Commerce"
+            section.equals("Business Studies", ignoreCase = true) -> "Commerce"
+            else -> "Science"
+        }
+    }
+}
 
 data class ResultLookupOutcome(
     val found: Boolean,
@@ -562,4 +564,121 @@ data class PortalPreviewRecord(
     val footerNoteEn: String,
     val footerNoteBn: String
 )
+
+enum class MobilePaymentMethod(
+    val labelEn: String,
+    val labelBn: String,
+    val merchantNumber: String,
+    val ussdCode: String,
+    val brandColorHex: Long
+) {
+    BKASH("bKash", "বিকাশ", "01711-002233", "*247#", 0xFFE2136E),
+    NAGAD("Nagad", "নগদ", "01712-004455", "*167#", 0xFFF6921E),
+    ROCKET("Rocket", "রকেট", "01713-0066778", "*322#", 0xFF8C3494)
+}
+
+data class SchoolFeeCatalogItem(
+    val id: String,
+    val titleEn: String,
+    val titleBn: String,
+    val amountBdt: Int,
+    val defaultSelected: Boolean = false
+)
+
+val DEFAULT_SCHOOL_FEE_CATALOG: List<SchoolFeeCatalogItem> = listOf(
+    SchoolFeeCatalogItem("fee_monthly", "Monthly Fee", "মাসিক বেতন", 800, defaultSelected = true),
+    SchoolFeeCatalogItem("fee_session", "Session Fee", "সেশন ফি", 1500),
+    SchoolFeeCatalogItem("fee_admission", "Admission Fee", "ভর্তি ফি", 2000),
+    SchoolFeeCatalogItem("fee_exam", "Exam Fee", "পরীক্ষার ফি", 500),
+    SchoolFeeCatalogItem("fee_lab_library", "Lab / Library Fee", "ল্যাব ও লাইব্রেরি ফি", 400),
+    SchoolFeeCatalogItem("fee_transport", "Transport / Bus Fee", "যাতায়াত/বাস ফি", 1200),
+    SchoolFeeCatalogItem("fee_sports_cultural", "Sports & Cultural Fee", "ক্রীড়া ও সাংস্কৃতিক ফি", 300),
+    SchoolFeeCatalogItem("fee_development", "Development / Miscellaneous Fee", "উন্নয়ন ও বিবিধ ফি", 350)
+)
+
+data class FeePaymentReceipt(
+    val receiptNo: String,
+    val studentNameOrRoll: String,
+    val className: String,
+    val groupName: String? = null,
+    val selectedFees: List<SchoolFeeCatalogItem>,
+    val totalAmountBdt: Int,
+    val paymentMethod: MobilePaymentMethod,
+    val transactionId: String,
+    val paidAt: String
+)
+
+data class AdmissionTrackingRecord(
+    val trackingId: String,
+    val studentName: String,
+    val applyingClass: String,
+    val groupName: String? = null,
+    val guardianName: String,
+    val phone: String,
+    val submittedAt: String,
+    val statusEn: String = "Under Review",
+    val statusBn: String = "পর্যালোচনাধীন"
+)
+
+enum class QrAttendanceStatus(val labelBn: String, val labelEn: String) {
+    PRESENT("উপস্থিত", "Present"),
+    ABSENT("অনুপস্থিত", "Absent")
+}
+
+data class AttendanceScanRecord(
+    val id: String,
+    val dateIso: String,
+    val studentId: String,
+    val studentNameBn: String,
+    val studentNameEn: String,
+    val className: String,
+    val groupName: String? = null,
+    val roll: String,
+    val guardianPhone: String,
+    val status: QrAttendanceStatus,
+    val timestampLabel: String,
+    val scanMethod: String = "QR Camera"
+)
+
+data class QrScanResultBanner(
+    val studentId: String,
+    val studentNameBn: String,
+    val studentNameEn: String,
+    val className: String,
+    val groupName: String? = null,
+    val roll: String,
+    val guardianPhone: String,
+    val timestampLabel: String,
+    val isDuplicateToday: Boolean
+)
+
+enum class SmsDeliveryStatus(val labelBn: String, val labelEn: String) {
+    SENT("পাঠানো হয়েছে", "Sent"),
+    PENDING("অপেক্ষমাণ (SMS App)", "Pending"),
+    FAILED("ব্যর্থ", "Failed")
+}
+
+data class SmsGatewayConfig(
+    val webhookUrl: String = "",
+    val apiKey: String = "",
+    val senderId: String = "MKGS-SCHOOL",
+    val templateAbsentBn: String = "প্রিয় অভিভাবক, আজ {date} তারিখে {name} ({class}, রোল {roll}) স্কুলে অনুপস্থিত রয়েছে। — মোগলবাসা স্কুল",
+    val templateAbsentEn: String = "Dear Parent, {name} ({class}, Roll {roll}) is ABSENT today ({date}). Please contact Mogolbasa School if needed.",
+    val templatePresentBn: String = "প্রিয় অভিভাবক, {name} ({class}, রোল {roll}) আজ {date} তারিখে {time}-এ নিরাপদে স্কুলে উপস্থিত হয়েছে। — মোগলবাসা স্কুল",
+    val templatePresentEn: String = "Dear Parent, {name} ({class}, Roll {roll}) arrived safely at Mogolbasa School at {time} on {date}."
+)
+
+data class SmsDispatchLog(
+    val id: String,
+    val studentId: String,
+    val studentName: String,
+    val recipientPhone: String,
+    val messagePreview: String,
+    val targetType: QrAttendanceStatus,
+    val status: SmsDeliveryStatus,
+    val channel: String,
+    val timestamp: String,
+    val errorNote: String? = null
+)
+
 

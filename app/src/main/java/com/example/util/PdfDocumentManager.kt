@@ -661,6 +661,400 @@ object PdfDocumentManager {
         doc.finishPage(page)
     }
 
+    fun generateBlankAdmissionFormPdf(
+        context: Context,
+        selectedClass: String? = null,
+        selectedGroup: String? = null
+    ): ByteArray = renderPdfSafe(
+        fallbackTitle = "Mogolbasa Kindergarten & Garden School - Blank Admission Form (2026)",
+        fallbackLines = listOf(
+            "Applying Class: ${selectedClass ?: "________________"}   Group (Class 9): ${selectedGroup ?: "Science / Humanities / Commerce"}",
+            "Student Full Name (English): ____________________________________________",
+            "Student Full Name (Bangla): _____________________________________________",
+            "Date of Birth: ____/____/______   Gender: [ ] Male  [ ] Female   Blood Group: ______",
+            "Birth Registration No: __________________________________________________",
+            "Father's Name & Mobile: _________________________________________________",
+            "Mother's Name & Mobile: _________________________________________________",
+            "Present & Permanent Address: ____________________________________________",
+            "Previous School & Class Passed: _________________________________________",
+            "Guardian Signature: ____________________   Principal Signature: ____________________"
+        )
+    ) { doc ->
+        val typeface = loadSchoolTypeface(context)
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val classSubtitle = buildString {
+            append("Blank Student Admission Application Form • Session 2026")
+            if (!selectedClass.isNullOrBlank()) {
+                append(" ($selectedClass")
+                if (selectedClass == "Class 9" && !selectedGroup.isNullOrBlank()) {
+                    append(" - $selectedGroup")
+                }
+                append(")")
+            }
+        }
+        var y = drawSchoolHeader(
+            context,
+            canvas,
+            typeface,
+            "BLANK ADMISSION FORM — SESSION 2026",
+            classSubtitle
+        )
+
+        val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 39, 68)
+            textSize = 9.5f
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val valuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(51, 65, 85)
+            textSize = 9.5f
+            this.typeface = typeface
+        }
+        val boxBorder = Paint().apply {
+            color = Color.rgb(148, 163, 184)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        val linePaint = Paint().apply {
+            color = Color.rgb(100, 116, 139)
+            strokeWidth = 0.9f
+        }
+        val sectionBg = Paint().apply { color = Color.rgb(236, 253, 245) }
+
+        // Photo Box (Top Right)
+        val photoLeft = PAGE_WIDTH - MARGIN - 90f
+        val photoRight = PAGE_WIDTH - MARGIN
+        val photoTop = y
+        val photoBottom = y + 102f
+        canvas.drawRoundRect(RectF(photoLeft, photoTop, photoRight, photoBottom), 6f, 6f, boxBorder)
+        canvas.drawText("Paste Recent", photoLeft + 16f, photoTop + 44f, valuePaint)
+        canvas.drawText("Passport Photo", photoLeft + 12f, photoTop + 58f, valuePaint)
+
+        // Left of Photo Box: Class, Group, Roll/Form No
+        val leftMaxX = photoLeft - 14f
+        canvas.drawRoundRect(RectF(MARGIN, y, leftMaxX, y + 26f), 6f, 6f, sectionBg)
+        canvas.drawText("1. ADMISSION PREFERENCE", MARGIN + 8f, y + 17f, labelPaint)
+        y += 34f
+
+        val classText = selectedClass?.takeIf { it.isNotBlank() } ?: "______________________"
+        canvas.drawText("Applying Class: $classText", MARGIN, y + 12f, labelPaint)
+        canvas.drawText("Form Serial: _______________", MARGIN + 215f, y + 12f, valuePaint)
+        y += 26f
+
+        val groupText = when {
+            selectedClass == "Class 9" && !selectedGroup.isNullOrBlank() -> "$selectedGroup  ( [ ] Science  [ ] Humanities  [ ] Commerce )"
+            else -> "[ ] Science   [ ] Humanities   [ ] Commerce   (Class 9 Only)"
+        }
+        canvas.drawText("Academic Group:", MARGIN, y + 12f, labelPaint)
+        canvas.drawText(groupText, MARGIN + 86f, y + 12f, valuePaint)
+        y += 26f
+
+        canvas.drawText("Session / Year:   2026", MARGIN, y + 12f, labelPaint)
+        canvas.drawText("Shift:  [ ] Morning   [ ] Day", MARGIN + 150f, y + 12f, valuePaint)
+        y = maxOf(y + 26f, photoBottom + 14f)
+
+        // Section 2: Student Particulars
+        canvas.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 24f), 6f, 6f, sectionBg)
+        canvas.drawText("2. STUDENT PARTICULARS (FILL IN BLOCK LETTERS / বাংলায়)", MARGIN + 8f, y + 16f, labelPaint)
+        y += 32f
+
+        fun drawFillableLine(label: String, secondLabel: String? = null) {
+            if (secondLabel == null) {
+                canvas.drawText(label, MARGIN, y + 12f, labelPaint)
+                canvas.drawRoundRect(RectF(MARGIN + 155f, y - 2f, PAGE_WIDTH - MARGIN, y + 18f), 4f, 4f, boxBorder)
+            } else {
+                val mid = (PAGE_WIDTH - MARGIN * 2) / 2f + MARGIN
+                canvas.drawText(label, MARGIN, y + 12f, labelPaint)
+                canvas.drawRoundRect(RectF(MARGIN + 100f, y - 2f, mid - 8f, y + 18f), 4f, 4f, boxBorder)
+                canvas.drawText(secondLabel, mid + 6f, y + 12f, labelPaint)
+                canvas.drawRoundRect(RectF(mid + 102f, y - 2f, PAGE_WIDTH - MARGIN, y + 18f), 4f, 4f, boxBorder)
+            }
+            y += 27f
+        }
+
+        drawFillableLine("Student Name (English):")
+        drawFillableLine("Student Name (Bangla):")
+        drawFillableLine("Date of Birth (DD/MM/YYYY):", "Blood Group:")
+        canvas.drawText("Gender:   [ ] Male     [ ] Female     [ ] Other", MARGIN, y + 12f, labelPaint)
+        canvas.drawText("Nationality:  [ ] Bangladeshi   [ ] Other", MARGIN + 250f, y + 12f, valuePaint)
+        y += 27f
+        drawFillableLine("Birth Registration No:")
+
+        // Section 3: Parents & Guardian
+        y += 4f
+        canvas.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 24f), 6f, 6f, sectionBg)
+        canvas.drawText("3. PARENTS & GUARDIAN INFORMATION", MARGIN + 8f, y + 16f, labelPaint)
+        y += 32f
+
+        drawFillableLine("Father's Full Name:", "Mobile:")
+        drawFillableLine("Mother's Full Name:", "Mobile:")
+        drawFillableLine("Present Address:")
+        drawFillableLine("Permanent Address:")
+        drawFillableLine("Previous School Name:", "Last Class:")
+
+        // Declaration
+        y += 6f
+        val decl = "Declaration: I hereby declare that all information stated above is true and accurate. We agree to abide by all academic rules and discipline codes of Mogolbasa Kindergarten & Garden School."
+        y = drawWrappedText(canvas, decl, MARGIN, y, (PAGE_WIDTH - MARGIN * 2).toInt(), valuePaint)
+
+        // Signatures Row
+        val sigY = PAGE_HEIGHT - 96f
+        canvas.drawLine(MARGIN, sigY, MARGIN + 140f, sigY, linePaint)
+        canvas.drawText("Student's Signature", MARGIN + 18f, sigY + 13f, valuePaint)
+
+        canvas.drawLine(MARGIN + 185f, sigY, MARGIN + 340f, sigY, linePaint)
+        canvas.drawText("Guardian's Signature & Date", MARGIN + 195f, sigY + 13f, valuePaint)
+
+        canvas.drawLine(PAGE_WIDTH - MARGIN - 150f, sigY, PAGE_WIDTH - MARGIN, sigY, linePaint)
+        canvas.drawText("Principal / Office Seal", PAGE_WIDTH - MARGIN - 130f, sigY + 13f, valuePaint)
+
+        drawFooter(canvas, typeface)
+        doc.finishPage(page)
+    }
+
+    fun generateFeeReceiptPdf(
+        context: Context,
+        receipt: FeePaymentReceipt
+    ): ByteArray = renderPdfSafe(
+        fallbackTitle = "Mogolbasa School - Fee Payment Receipt (${receipt.receiptNo})",
+        fallbackLines = listOf(
+            "Receipt No: ${receipt.receiptNo} | Date: ${receipt.paidAt}",
+            "Student/Roll: ${receipt.studentNameOrRoll} | Class: ${receipt.className}" + (receipt.groupName?.let { " ($it)" } ?: ""),
+            "Method: ${receipt.paymentMethod.labelEn} | TrxID: ${receipt.transactionId}"
+        ) + receipt.selectedFees.map { "${it.titleEn}: BDT ${it.amountBdt}" } + "Total Paid: BDT ${receipt.totalAmountBdt}"
+    ) { doc ->
+        val typeface = loadSchoolTypeface(context)
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas = page.canvas
+
+        var y = drawSchoolHeader(
+            context,
+            canvas,
+            typeface,
+            "OFFICIAL FEE PAYMENT RECEIPT — ${receipt.receiptNo}",
+            "Verified Digital Payment Receipt (${receipt.paymentMethod.labelEn})"
+        )
+
+        val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(15, 23, 42)
+            textSize = 10.5f
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val valuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(51, 65, 85)
+            textSize = 10f
+            this.typeface = typeface
+        }
+        val paidPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(5, 150, 105)
+            textSize = 10.5f
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val boxBg = Paint().apply { color = Color.rgb(236, 253, 245) }
+        val borderPaint = Paint().apply {
+            color = Color.rgb(167, 243, 208)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+
+        // Receipt Info Card
+        canvas.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 84f), 8f, 8f, boxBg)
+        canvas.drawRoundRect(RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 84f), 8f, 8f, borderPaint)
+        canvas.drawText("Receipt No: ${receipt.receiptNo}", MARGIN + 12f, y + 20f, labelPaint)
+        canvas.drawText("Status: PAID & VERIFIED", PAGE_WIDTH - MARGIN - 145f, y + 20f, paidPaint)
+        canvas.drawText("Student / Roll: ${receipt.studentNameOrRoll}", MARGIN + 12f, y + 39f, valuePaint)
+        val classGroup = if (!receipt.groupName.isNullOrBlank()) "${receipt.className} (${receipt.groupName})" else receipt.className
+        canvas.drawText("Class: $classGroup   •   Paid At: ${receipt.paidAt}", MARGIN + 12f, y + 57f, valuePaint)
+        canvas.drawText("Payment Method: ${receipt.paymentMethod.labelEn}   •   TrxID: ${receipt.transactionId}", MARGIN + 12f, y + 74f, labelPaint)
+        y += 98f
+
+        // Table Header
+        val headerBg = Paint().apply { color = Color.rgb(5, 150, 105) }
+        val headerText = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 9.5f
+            this.typeface = Typeface.create(typeface, Typeface.BOLD)
+        }
+        val rowBorder = Paint().apply {
+            color = Color.rgb(226, 232, 240)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 24f, headerBg)
+        canvas.drawText("SL", MARGIN + 10f, y + 16f, headerText)
+        canvas.drawText("Fee Description", MARGIN + 50f, y + 16f, headerText)
+        canvas.drawText("Amount (BDT)", PAGE_WIDTH - MARGIN - 96f, y + 16f, headerText)
+        y += 24f
+
+        receipt.selectedFees.forEachIndexed { idx, fee ->
+            val rowH = 26f
+            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + rowH, rowBorder)
+            canvas.drawText("${idx + 1}", MARGIN + 12f, y + 17f, valuePaint)
+            canvas.drawText("${fee.titleEn} (${fee.titleBn})", MARGIN + 50f, y + 17f, valuePaint)
+            canvas.drawText("BDT ${fee.amountBdt}", PAGE_WIDTH - MARGIN - 94f, y + 17f, labelPaint)
+            y += rowH
+        }
+
+        // Total Row
+        val totalBg = Paint().apply { color = Color.rgb(241, 245, 249) }
+        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 30f, totalBg)
+        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 30f, rowBorder)
+        canvas.drawText("TOTAL PAYABLE & PAID AMOUNT", MARGIN + 50f, y + 19f, labelPaint)
+        canvas.drawText("BDT ${receipt.totalAmountBdt}", PAGE_WIDTH - MARGIN - 94f, y + 19f, paidPaint)
+        y += 46f
+
+        drawWrappedText(
+            canvas,
+            "Note: This computer-generated receipt confirms your fee submission via ${receipt.paymentMethod.labelEn} (TrxID: ${receipt.transactionId}). Please retain this PDF for school accounts verification.",
+            MARGIN,
+            y,
+            (PAGE_WIDTH - MARGIN * 2).toInt(),
+            valuePaint
+        )
+
+        drawFooter(canvas, typeface)
+        doc.finishPage(page)
+    }
+
+    fun generateStudentQrIdCardPdf(
+        context: Context,
+        student: StudentDirectoryItem
+    ): ByteArray {
+        val group = student.resolvedGroupName()
+        val classDisplay = if (!group.isNullOrBlank()) "${student.className} ($group)" else student.className
+        val qrPayload = QrCodeHelper.encodeStudentQrPayload(student)
+        return renderPdfSafe(
+            fallbackTitle = "Mogolbasa Kindergarten & Garden School - Smart QR ID Card",
+            fallbackLines = listOf(
+                "Student Name: ${student.nameEn} (${student.nameBn})",
+                "Student ID: ${student.studentId}",
+                "Class: $classDisplay | Roll: ${student.roll} | Blood Group: ${student.bloodGroup}",
+                "Guardian: ${student.guardianNameEn} | Phone: ${student.emergencyPhone}",
+                "QR Payload: $qrPayload"
+            )
+        ) { doc ->
+            val typeface = loadSchoolTypeface(context)
+            val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+
+            var y = drawSchoolHeader(
+                context,
+                canvas,
+                typeface,
+                "SMART STUDENT QR ID CARD — ${student.academicYear}",
+                "Digital Identity & Auto-Attendance Card"
+            )
+
+            // Centered Card Container (CR80 Scaled for Print/Cut)
+            val cardLeft = MARGIN + 24f
+            val cardRight = PAGE_WIDTH - MARGIN - 24f
+            val cardTop = y + 12f
+            val cardBottom = cardTop + 310f
+
+            val cardBg = Paint().apply { color = Color.rgb(248, 250, 252) }
+            val cardBorder = Paint().apply {
+                color = Color.rgb(5, 150, 105)
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+            }
+            val bannerPaint = Paint().apply { color = Color.rgb(5, 150, 105) }
+
+            canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardBottom), 16f, 16f, cardBg)
+            canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardBottom), 16f, 16f, cardBorder)
+            canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardTop + 48f), 16f, 16f, bannerPaint)
+
+            val bannerTitle = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 13f
+                this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            }
+            val bannerSub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(220, 252, 231)
+                textSize = 9.5f
+                this.typeface = typeface
+            }
+            canvas.drawText("MOGOLBASA KINDERGARTEN & GARDEN SCHOOL", cardLeft + 16f, cardTop + 21f, bannerTitle)
+            canvas.drawText("SMART QR STUDENT IDENTITY CARD • SESSION ${student.academicYear}", cardLeft + 16f, cardTop + 37f, bannerSub)
+
+            val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(15, 23, 42)
+                textSize = 11f
+                this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            }
+            val valuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(51, 65, 85)
+                textSize = 10f
+                this.typeface = typeface
+            }
+            val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(5, 150, 105)
+                textSize = 10.5f
+                this.typeface = Typeface.create(typeface, Typeface.BOLD)
+            }
+
+            // Left details
+            val textX = cardLeft + 18f
+            var textY = cardTop + 76f
+            canvas.drawText(student.nameBn, textX, textY, labelPaint)
+            textY += 16f
+            canvas.drawText(student.nameEn, textX, textY, labelPaint)
+            textY += 22f
+            canvas.drawText("Student ID: ${student.studentId}", textX, textY, badgePaint)
+            textY += 20f
+            canvas.drawText("Class: $classDisplay", textX, textY, valuePaint)
+            textY += 18f
+            canvas.drawText("Section: ${student.section}   •   Roll No: ${student.roll}", textX, textY, valuePaint)
+            textY += 18f
+            canvas.drawText("Blood Group: ${student.bloodGroup}", textX, textY, valuePaint)
+            textY += 22f
+            canvas.drawText("Guardian: ${student.guardianNameEn}", textX, textY, valuePaint)
+            textY += 18f
+            canvas.drawText("Guardian Phone: ${student.emergencyPhone}", textX, textY, labelPaint)
+
+            // Right QR Code Bitmap
+            val qrSize = 154f
+            val qrLeft = cardRight - qrSize - 20f
+            val qrTop = cardTop + 68f
+            val qrBg = Paint().apply { color = Color.WHITE }
+            val qrBorder = Paint().apply {
+                color = Color.rgb(203, 213, 225)
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+            canvas.drawRoundRect(RectF(qrLeft - 8f, qrTop - 8f, qrLeft + qrSize + 8f, qrTop + qrSize + 24f), 8f, 8f, qrBg)
+            canvas.drawRoundRect(RectF(qrLeft - 8f, qrTop - 8f, qrLeft + qrSize + 8f, qrTop + qrSize + 24f), 8f, 8f, qrBorder)
+
+            val qrBmp = QrCodeHelper.generateQrBitmap(qrPayload, 320)
+            canvas.drawBitmap(qrBmp, null, RectF(qrLeft, qrTop, qrLeft + qrSize, qrTop + qrSize), null)
+
+            val qrCap = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(71, 85, 105)
+                textSize = 8.5f
+                textAlign = Paint.Align.CENTER
+                this.typeface = typeface
+            }
+            canvas.drawText("SCAN FOR ATTENDANCE", qrLeft + qrSize / 2f, qrTop + qrSize + 14f, qrCap)
+
+            // Cut & Usage Note below card
+            drawWrappedText(
+                canvas,
+                "Instructions: Print and laminate this Smart QR ID Card along the green border. Present the QR code at the school gate or classroom scanner for instant auto-attendance and guardian SMS alerts.",
+                cardLeft,
+                cardBottom + 24f,
+                (cardRight - cardLeft).toInt(),
+                valuePaint
+            )
+
+            drawFooter(canvas, typeface)
+            doc.finishPage(page)
+        }
+    }
+
     fun savePdfToDownloads(context: Context, fileName: String, pdfBytes: ByteArray): Result<String> {
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return try {

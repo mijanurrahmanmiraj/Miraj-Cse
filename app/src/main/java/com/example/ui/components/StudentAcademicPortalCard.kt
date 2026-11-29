@@ -38,6 +38,8 @@ fun StudentAcademicPortalCard(
     viewModel: PortalViewModel,
     onDownloadPdf: (PortalPreviewRecord) -> Unit,
     onPrintPdf: (PortalPreviewRecord) -> Unit,
+    onDownloadBlankAdmissionPdf: (String?, String?) -> Unit = { _, _ -> },
+    onPrintBlankAdmissionPdf: (String?, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val ext = LocalPortalColors.current
@@ -243,6 +245,109 @@ fun StudentAcademicPortalCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            // 6b. Blank Admission Form PDF (No Roll Number Required)
+            val isAdmissionSelected = uiState.portalCategory == PortalCategory.ADMISSION
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isAdmissionSelected) ext.emeraldTint else ext.subtleSurface,
+                border = BorderStroke(
+                    width = if (isAdmissionSelected) 1.3.dp else 1.dp,
+                    color = if (isAdmissionSelected) ext.emerald.copy(alpha = 0.55f) else ext.cardBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("blank_admission_form_box")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = ext.emerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBn) "খালি ভর্তি ফরম (Blank Admission Form)" else "Blank Admission Form (PDF)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildString {
+                                    append(if (isBn) "রোল ছাড়াই ডাউনলোড • " else "No Roll Required • ")
+                                    append(uiState.portalClass)
+                                    if (showGroup && !uiState.portalGroup.isNullOrBlank()) {
+                                        append(" (${uiState.portalGroup})")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.mutedText
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onDownloadBlankAdmissionPdf(
+                                    uiState.portalClass,
+                                    if (showGroup) uiState.portalGroup else null
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ext.emerald,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 46.dp)
+                                .testTag("download_blank_admission_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Download Blank Admission Form (PDF)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                onPrintBlankAdmissionPdf(
+                                    uiState.portalClass,
+                                    if (showGroup) uiState.portalGroup else null
+                                )
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(1.2.dp, ext.emerald),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ext.emerald),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 46.dp)
+                                .testTag("print_blank_admission_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.Print, contentDescription = "Print Blank Admission Form", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
 
             // 7. Formatted Preview Card + Direct PDF Download & Print

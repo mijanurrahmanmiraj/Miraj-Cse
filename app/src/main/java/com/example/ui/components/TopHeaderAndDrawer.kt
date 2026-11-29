@@ -801,24 +801,24 @@ fun PortalNavigationDrawerContent(
                 modifier = Modifier.height(48.dp)
             )
             NavigationDrawerItem(
-                label = { Text(if (isBn) "অ্যাপ আপডেট (${uiState.developerInfo.version})" else "App Update (${uiState.developerInfo.version})") },
+                label = { Text(if (isBn) "অ্যাপ আপডেট ($APP_VERSION)" else "App Update ($APP_VERSION)") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
                     onShowMessage(
-                        if (isBn) "অ্যাপটি সর্বশেষ ভার্সনে (${uiState.developerInfo.version}) আপডেট আছে।" else "App is up to date (${uiState.developerInfo.version})."
+                        if (isBn) "অ্যাপটি সর্বশেষ ভার্সনে ($APP_VERSION) আপডেট আছে।" else "App is up to date ($APP_VERSION)."
                     )
                 },
                 icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
                 modifier = Modifier.height(48.dp)
             )
             NavigationDrawerItem(
-                label = { Text(if (isBn) "স্কুল ও ডেভেলপার সম্পর্কে" else "About School & App") },
+                label = { Text(if (isBn) "স্কুল ও পোর্টাল সম্পর্কে" else "About School & Portal") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
                     onShowMessage(
-                        if (isBn) "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল পোর্টাল • ${uiState.developerInfo.version}" else "Mogolbasa Kindergarten & Garden School Portal • ${uiState.developerInfo.version}"
+                        if (isBn) "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল পোর্টাল • $APP_VERSION" else "Mogolbasa Kindergarten & Garden School Portal • $APP_VERSION"
                     )
                 },
                 icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
