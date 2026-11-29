@@ -32,10 +32,12 @@ import com.example.R
 import com.example.model.*
 import com.example.ui.theme.*
 import com.example.viewmodel.PortalUiState
+import com.example.viewmodel.PortalViewModel
 
 @Composable
 fun HomeDashboardContent(
     uiState: PortalUiState,
+    viewModel: PortalViewModel,
     services: List<ServiceCardModel>,
     onOpenModal: (ActiveModal) -> Unit,
     onOpenService: (ServiceAction) -> Unit,
@@ -45,6 +47,8 @@ fun HomeDashboardContent(
     onOpenMap: (String) -> Unit,
     onDialPhone: (String) -> Unit,
     onSendEmail: (String) -> Unit,
+    onDownloadPortalPdf: (PortalPreviewRecord) -> Unit,
+    onPrintPortalPdf: (PortalPreviewRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -77,6 +81,7 @@ fun HomeDashboardContent(
             HeroSchoolBannerCard(
                 hero = uiState.heroInfo,
                 isBangla = uiState.isBangla,
+                canEdit = uiState.canEditWebsiteAndFinancials,
                 onEditClick = { onOpenModal(ActiveModal.EDIT_HERO) },
                 onAdmissionClick = { onOpenModal(ActiveModal.ADMISSION_FORM) },
                 onNoticeBoardClick = { onOpenModal(ActiveModal.NOTICE_BOARD) }
@@ -87,6 +92,7 @@ fun HomeDashboardContent(
                 stats = uiState.stats,
                 isBangla = uiState.isBangla,
                 isWide = isWide,
+                canEdit = uiState.canEditWebsiteAndFinancials,
                 onEditNumbersClick = { onOpenModal(ActiveModal.EDIT_STATS) }
             )
 
@@ -97,6 +103,14 @@ fun HomeDashboardContent(
                 onProfileClick = { onOpenModal(ActiveModal.STUDENT_PROFILE) },
                 onBloodCardClick = { onOpenModal(ActiveModal.BLOOD_CARD) },
                 onFindDonorClick = { onOpenModal(ActiveModal.BLOOD_DONORS) }
+            )
+
+            // 4b. Student Academic Portal Section
+            StudentAcademicPortalCard(
+                uiState = uiState,
+                viewModel = viewModel,
+                onDownloadPdf = onDownloadPortalPdf,
+                onPrintPdf = onPrintPortalPdf
             )
 
             // 5. Essential Services & Links Grid
@@ -111,6 +125,7 @@ fun HomeDashboardContent(
             PrincipalsMessageCard(
                 principal = uiState.principalInfo,
                 isBangla = uiState.isBangla,
+                canEdit = uiState.canEditWebsiteAndFinancials,
                 onUploadPhotoClick = onUploadPrincipalPhoto,
                 onEditClick = { onOpenModal(ActiveModal.EDIT_PRINCIPAL) },
                 onReadFullClick = { onOpenModal(ActiveModal.FULL_PRINCIPAL_MESSAGE) }
@@ -131,6 +146,7 @@ fun HomeDashboardContent(
                     CampusContactCard(
                         contact = uiState.contactInfo,
                         isBangla = uiState.isBangla,
+                        canEdit = uiState.canEditWebsiteAndFinancials,
                         onEditClick = { onOpenModal(ActiveModal.EDIT_CONTACT) },
                         onOpenMap = { onOpenMap(if (uiState.isBangla) uiState.contactInfo.addressBn else uiState.contactInfo.addressEn) },
                         onDialPhone = onDialPhone,
@@ -148,6 +164,7 @@ fun HomeDashboardContent(
                 CampusContactCard(
                     contact = uiState.contactInfo,
                     isBangla = uiState.isBangla,
+                    canEdit = uiState.canEditWebsiteAndFinancials,
                     onEditClick = { onOpenModal(ActiveModal.EDIT_CONTACT) },
                     onOpenMap = { onOpenMap(if (uiState.isBangla) uiState.contactInfo.addressBn else uiState.contactInfo.addressEn) },
                     onDialPhone = onDialPhone,
@@ -171,12 +188,12 @@ private fun PortalModeContextPill(
     val ext = LocalPortalColors.current
     val (title, cta, icon) = when (mode) {
         PortalMode.STUDENT -> Triple(
-            if (isBangla) "শিক্ষার্থী ড্যাশবোর্ড সক্রিয় • ১০ম শ্রেণি (রোল ১০৪)" else "Student Dashboard Active • Class 10 (Roll 104)",
+            if (isBangla) "শিক্ষার্থী ড্যাশবোর্ড • রুটিন, সিলেবাস, ফলাফল ও প্রবেশপত্র" else "Student Dashboard • Routine, Syllabus, Result & Admit Card",
             if (isBangla) "আইডি কার্ড" else "ID Card",
             Icons.Rounded.Badge
         )
         PortalMode.TEACHER -> Triple(
-            if (isBangla) "শিক্ষক পোর্টাল সক্রিয় • ক্লাস রুটিন ও ফলাফল" else "Teacher Portal Active • Class Schedule & Grades",
+            if (isBangla) "শিক্ষক পোর্টাল সক্রিয় • ক্লাস রুটিন, সিলেবাস ও ফলাফল" else "Teacher Portal Active • Routine, Syllabus & Grades",
             if (isBangla) "শিক্ষক তালিকা" else "Faculty",
             Icons.Rounded.School
         )
@@ -251,6 +268,7 @@ private fun PortalModeContextPill(
 fun HeroSchoolBannerCard(
     hero: HeroBannerInfo,
     isBangla: Boolean,
+    canEdit: Boolean,
     onEditClick: () -> Unit,
     onAdmissionClick: () -> Unit,
     onNoticeBoardClick: () -> Unit
@@ -340,26 +358,28 @@ fun HeroSchoolBannerCard(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (canEdit) {
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.42f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(onClick = onEditClick)
-                            .testTag("edit_hero_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = if (isBangla) "ব্যানার এডিট করুন" else "Edit hero banner",
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onEditClick)
+                                .testTag("edit_hero_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = if (isBangla) "ব্যানার এডিট করুন" else "Edit hero banner",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -456,6 +476,7 @@ fun KeyStatisticsSection(
     stats: SchoolStats,
     isBangla: Boolean,
     isWide: Boolean,
+    canEdit: Boolean,
     onEditNumbersClick: () -> Unit
 ) {
     val ext = LocalPortalColors.current
@@ -473,32 +494,34 @@ fun KeyStatisticsSection(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, ext.cardBorder),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onEditNumbersClick)
-                    .testTag("edit_stats_link")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            if (canEdit) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onEditNumbersClick)
+                        .testTag("edit_stats_link")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = if (isBangla) "সংখ্যা এডিট" else "Edit Numbers",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isBangla) "সংখ্যা এডিট" else "Edit Numbers",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -944,6 +967,8 @@ private fun serviceIcon(action: ServiceAction): ImageVector = when (action) {
     ServiceAction.RESULT_SEARCH -> Icons.Rounded.FactCheck
     ServiceAction.ACADEMIC_CALENDAR -> Icons.Rounded.CalendarMonth
     ServiceAction.EXAM_ROUTINE -> Icons.Rounded.EventNote
+    ServiceAction.SYLLABUS -> Icons.Rounded.MenuBook
+    ServiceAction.ADMIT_CARD -> Icons.Rounded.Badge
     ServiceAction.E_LIBRARY -> Icons.Rounded.AutoStories
     ServiceAction.FEES_PAYMENT -> Icons.Rounded.ReceiptLong
     ServiceAction.CLUBS -> Icons.Rounded.Interests
@@ -955,6 +980,7 @@ private fun serviceIcon(action: ServiceAction): ImageVector = when (action) {
 fun PrincipalsMessageCard(
     principal: PrincipalInfo,
     isBangla: Boolean,
+    canEdit: Boolean,
     onUploadPhotoClick: () -> Unit,
     onEditClick: () -> Unit,
     onReadFullClick: () -> Unit
@@ -1005,44 +1031,46 @@ fun PrincipalsMessageCard(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(
-                        shape = CircleShape,
-                        color = ext.subtleSurface,
-                        border = BorderStroke(1.dp, ext.cardBorder),
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onUploadPhotoClick)
-                            .testTag("principal_photo_upload_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddAPhoto,
-                                contentDescription = if (isBangla) "ছবি আপলোড" else "Upload photo",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                if (canEdit) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.subtleSurface,
+                            border = BorderStroke(1.dp, ext.cardBorder),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onUploadPhotoClick)
+                                .testTag("principal_photo_upload_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddAPhoto,
+                                    contentDescription = if (isBangla) "ছবি আপলোড" else "Upload photo",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                    }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = ext.subtleSurface,
-                        border = BorderStroke(1.dp, ext.cardBorder),
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onEditClick)
-                            .testTag("principal_edit_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = if (isBangla) "বাণী এডিট" else "Edit message",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = ext.subtleSurface,
+                            border = BorderStroke(1.dp, ext.cardBorder),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onEditClick)
+                                .testTag("principal_edit_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = if (isBangla) "বাণী এডিট" else "Edit message",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1076,23 +1104,24 @@ fun PrincipalsMessageCard(
                         )
                     }
 
-                    // Camera badge overlay
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(ext.navyAction)
-                            .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                            .clickable(onClick = onUploadPhotoClick),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
+                    if (canEdit) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(ext.navyAction)
+                                .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                .clickable(onClick = onUploadPhotoClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1194,7 +1223,7 @@ fun DeveloperInfoCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (isBangla) "অ্যাপ ডেভেলপার পরিচিতি" else "App Developer Info",
+                    text = if (isBangla) developer.titleBn else developer.titleEn,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1217,7 +1246,7 @@ fun DeveloperInfoCard(
                                 .background(ext.emerald)
                         )
                         Text(
-                            text = "Official Release",
+                            text = "App Developer",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = ext.emerald
@@ -1277,7 +1306,7 @@ fun DeveloperInfoCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Code,
+                            imageVector = Icons.Rounded.School,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -1325,6 +1354,7 @@ fun DeveloperInfoCard(
 fun CampusContactCard(
     contact: ContactInfo,
     isBangla: Boolean,
+    canEdit: Boolean,
     onEditClick: () -> Unit,
     onOpenMap: () -> Unit,
     onDialPhone: (String) -> Unit,
@@ -1359,23 +1389,25 @@ fun CampusContactCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Surface(
-                    shape = CircleShape,
-                    color = ext.subtleSurface,
-                    border = BorderStroke(1.dp, ext.cardBorder),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onEditClick)
-                        .testTag("edit_contact_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = if (isBangla) "যোগাযোগ এডিট" else "Edit contact",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
+                if (canEdit) {
+                    Surface(
+                        shape = CircleShape,
+                        color = ext.subtleSurface,
+                        border = BorderStroke(1.dp, ext.cardBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onEditClick)
+                            .testTag("edit_contact_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = if (isBangla) "যোগাযোগ এডিট" else "Edit contact",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1482,30 +1514,31 @@ fun CampusContactCard(
                 )
             }
 
-            // Full-width burnt-orange CTA
-            Button(
-                onClick = onInquiryClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.orangeAction,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("send_inquiry_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Send,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (isBangla) "বার্তা / তথ্য জিজ্ঞাসা পাঠান" else "Send Message / Inquiry",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+            if (canEdit) {
+                Button(
+                    onClick = onInquiryClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.orangeAction,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("send_inquiry_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Send,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isBangla) "বার্তা / তথ্য জিজ্ঞাসা পাঠান" else "Send Message / Inquiry",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

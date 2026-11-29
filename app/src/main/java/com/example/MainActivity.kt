@@ -24,14 +24,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.FirestoreSyncRepository
 import com.example.model.ActiveModal
+import com.example.model.AdmitCardItem
 import com.example.model.BottomTab
+import com.example.model.ExamRoutineItem
+import com.example.model.PortalPreviewRecord
+import com.example.model.StudentResultItem
+import com.example.model.SyllabusItem
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.theme.SchoolPortalTheme
+import com.example.util.PdfDocumentManager
 import com.example.viewmodel.PortalViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -39,18 +53,132 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SchoolPortalApp()
+            AppNavigation()
         }
     }
 }
 
 @Composable
-fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
+fun AppNavigation() {
+    val authUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(
+        initialValue = Firebase.auth.currentUser
+    )
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val portalViewModel: PortalViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val dbId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                val initialUser = Firebase.auth.currentUser
+                PortalViewModel(
+                    cloudSync = FirestoreSyncRepository(db),
+                    currentGoogleUid = initialUser?.uid,
+                    currentGoogleEmail = initialUser?.email
+                )
+            }
+        }
+    )
+
+    LaunchedEffect(authUser?.uid, authUser?.email, authUser?.displayName) {
+        portalViewModel.updateGoogleSession(
+            uid = authUser?.uid,
+            email = authUser?.email,
+            displayName = authUser?.displayName
+        )
+    }
+
+    SchoolPortalApp(
+        viewModel = portalViewModel,
+        onGoogleSignOut = {
+            signOutFromGoogle(credentialManager = credentialManager, scope = scope)
+        }
+    )
+}
+
+@Composable
+fun SchoolPortalApp(
+    viewModel: PortalViewModel = viewModel(),
+    onGoogleSignOut: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    var pendingPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
+
+    fun showToastMessage(msg: String) {
+        scope.launch {
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(uiState.cloudErrorMessage) {
+        val err = uiState.cloudErrorMessage
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(
+                if (uiState.isBangla) "ক্লাউড সিঙ্ক ত্রুটি: $err" else "Cloud sync notice: $err"
+            )
+        }
+    }
+
+    // SAF Save-As PDF launcher (zero storage permissions needed)
+    val savePdfAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val bytes = pendingPdfBytes
+        pendingPdfBytes = null
+        if (uri != null && bytes != null) {
+            PdfDocumentManager.savePdfToUri(context, uri, bytes).onSuccess {
+                showToastMessage(
+                    if (uiState.isBangla) "নির্বাচিত স্থানে PDF সেভ হয়েছে!" else "PDF saved to selected location!"
+                )
+            }.onFailure { err ->
+                showToastMessage(err.message ?: "PDF save failed")
+            }
+        }
+    }
+
+    fun handlePdfDownload(fileName: String, bytes: ByteArray, chooseLocation: Boolean) {
+        if (chooseLocation) {
+            pendingPdfBytes = bytes
+            savePdfAsLauncher.launch(fileName)
+        } else {
+            PdfDocumentManager.savePdfToDownloads(context, fileName, bytes).onSuccess { savedPath ->
+                showToastMessage(
+                    if (uiState.isBangla) "PDF সংরক্ষিত হয়েছে: $savedPath" else "Saved PDF: $savedPath"
+                )
+            }.onFailure { err ->
+                showToastMessage(err.message ?: "PDF save failed")
+            }
+        }
+    }
+
+    fun handlePdfPrint(jobName: String, bytes: ByteArray) {
+        PdfDocumentManager.printPdfBytes(context, jobName, bytes).onFailure { err ->
+            showToastMessage(err.message ?: "Print failed")
+        }
+    }
+
+    fun downloadPortalPreviewPdf(preview: PortalPreviewRecord) {
+        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview)
+        val safeCategory = preview.category.labelEn.replace(" ", "_")
+        val safeClass = preview.className.replace(" ", "_")
+        val safeRoll = preview.rollNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        handlePdfDownload("${safeCategory}_${safeClass}_Roll_${safeRoll}.pdf", bytes, chooseLocation = false)
+    }
+
+    fun printPortalPreviewPdf(preview: PortalPreviewRecord) {
+        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview)
+        val safeCategory = preview.category.labelEn.replace(" ", "_")
+        val safeClass = preview.className.replace(" ", "_")
+        handlePdfPrint("${safeCategory}_${safeClass}_Roll_${preview.rollNumber}", bytes)
+    }
 
     // Photo Pickers (Zero-permission Android Photo Picker)
     val principalPhotoPicker = rememberLauncherForActivityResult(
@@ -58,11 +186,9 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
     ) { uri ->
         if (uri != null) {
             viewModel.updatePrincipalPhoto(uri)
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    if (uiState.isBangla) "পরিচালকের ছবি আপডেট করা হয়েছে" else "Principal photo updated"
-                )
-            }
+            showToastMessage(
+                if (uiState.isBangla) "পরিচালকের ছবি আপডেট করা হয়েছে" else "Principal photo updated"
+            )
         }
     }
 
@@ -71,22 +197,14 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
     ) { uri ->
         if (uri != null) {
             viewModel.updateCampusBannerPhoto(uri)
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    if (uiState.isBangla) "ক্যাম্পাস ব্যানার ছবি আপডেট করা হয়েছে" else "Campus banner photo updated"
-                )
-            }
+            showToastMessage(
+                if (uiState.isBangla) "ক্যাম্পাস ব্যানার ছবি আপডেট করা হয়েছে" else "Campus banner photo updated"
+            )
         }
     }
 
     BackHandler(enabled = uiState.selectedTab != BottomTab.HOME) {
         viewModel.selectBottomTab(BottomTab.HOME)
-    }
-
-    fun showToastMessage(msg: String) {
-        scope.launch {
-            snackbarHostState.showSnackbar(msg)
-        }
     }
 
     fun dialPhone(phone: String) {
@@ -130,10 +248,11 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
     fun copyDeveloperInfo() {
         val dev = uiState.developerInfo
         val text = buildString {
+            appendLine(if (uiState.isBangla) dev.titleBn else dev.titleEn)
             appendLine(if (uiState.isBangla) dev.nameBn else dev.nameEn)
-            appendLine("${if (uiState.isBangla) dev.roleBn else dev.roleEn} | ${dev.version}")
+            appendLine(if (uiState.isBangla) dev.roleBn else dev.roleEn)
             appendLine(if (uiState.isBangla) dev.departmentBn else dev.departmentEn)
-            append(dev.supportEmail)
+            append(dev.version)
         }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Developer Info", text))
@@ -142,50 +261,95 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
         )
     }
 
+    fun shareApp() {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Mogolbasa Kindergarten & Garden School Portal")
+            putExtra(
+                Intent.EXTRA_TEXT,
+                if (uiState.isBangla) {
+                    "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল স্মার্ট পোর্টাল অ্যাপ (${uiState.developerInfo.version})"
+                } else {
+                    "Mogolbasa Kindergarten & Garden School Smart Portal App (${uiState.developerInfo.version})"
+                }
+            )
+        }
+        try {
+            context.startActivity(Intent.createChooser(shareIntent, if (uiState.isBangla) "অ্যাপ শেয়ার করুন" else "Share App"))
+        } catch (_: ActivityNotFoundException) {
+            showToastMessage(if (uiState.isBangla) "শেয়ার অপশন পাওয়া যায়নি" else "Share unavailable")
+        }
+    }
+
     SchoolPortalTheme(
         darkTheme = uiState.isDarkTheme,
         isBangla = uiState.isBangla
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                PortalNavigationDrawerContent(
-                    uiState = uiState,
-                    onSelectTab = { viewModel.selectBottomTab(it) },
-                    onOpenModal = { viewModel.openModal(it) },
+        Crossfade(
+            targetState = uiState.isAppUnlocked,
+            label = "app_master_lock_gate"
+        ) { isUnlocked ->
+            if (!isUnlocked) {
+                AppMasterLockScreen(
+                    isBangla = uiState.isBangla,
+                    errorMessage = uiState.authErrorMessage,
                     onToggleLanguage = { viewModel.toggleLanguage() },
-                    onToggleTheme = { viewModel.toggleTheme() },
-                    onCloseDrawer = { scope.launch { drawerState.close() } }
+                    onUnlock = { password ->
+                        viewModel.unlockApp(password)
+                    },
+                    onClearError = { viewModel.clearAuthError() }
                 )
-            }
-        ) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    PortalTopHeader(
-                        uiState = uiState,
-                        onMenuClick = { scope.launch { drawerState.open() } },
-                        onProfileClick = { viewModel.openModal(ActiveModal.STUDENT_PROFILE) },
-                        onSearchClick = { viewModel.openModal(ActiveModal.SEARCH) },
-                        onThemeToggle = { viewModel.toggleTheme() },
-                        onLockToggle = {
-                            viewModel.toggleControlMode()
-                            showToastMessage(
-                                if (!uiState.isControlMode) {
-                                    if (uiState.isBangla) "অ্যাডমিন কন্ট্রোল আনলক করা হয়েছে" else "Admin controls unlocked"
-                                } else {
-                                    if (uiState.isBangla) "অ্যাডমিন কন্ট্রোল লক করা হয়েছে" else "Admin controls locked"
-                                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ModalNavigationDrawer(
+                        drawerState = drawerState,
+                        drawerContent = {
+                            PortalNavigationDrawerContent(
+                                uiState = uiState,
+                                onSelectTab = { viewModel.selectBottomTab(it) },
+                                onOpenModal = { viewModel.openModal(it) },
+                                onAuthClick = {
+                                    viewModel.openModal(if (uiState.isLoggedIn) ActiveModal.ACCOUNT_PANEL else ActiveModal.LOGIN)
+                                },
+                                onLogout = {
+                                    viewModel.logout()
+                                    showToastMessage(if (uiState.isBangla) "সফলভাবে লগআউট হয়েছে" else "Logged out successfully")
+                                },
+                                onLockApp = { viewModel.lockApp() },
+                                onGoogleSignOut = onGoogleSignOut,
+                                onToggleLanguage = { viewModel.toggleLanguage() },
+                                onToggleTheme = { viewModel.toggleTheme() },
+                                onShareApp = { shareApp() },
+                                onShowMessage = { showToastMessage(it) },
+                                onCloseDrawer = { scope.launch { drawerState.close() } }
                             )
-                        },
-                        onControlClick = { viewModel.openModal(ActiveModal.CONTROL_PANEL) },
-                        onLanguageToggle = { viewModel.toggleLanguage() },
-                        onNotificationsClick = { viewModel.openModal(ActiveModal.NOTIFICATIONS) },
-                        onSelectPortalMode = { viewModel.selectPortalMode(it) }
-                    )
-                },
+                        }
+                    ) {
+                        Scaffold(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                            topBar = {
+                                PortalTopHeader(
+                                    uiState = uiState,
+                                    onMenuClick = { scope.launch { drawerState.open() } },
+                                    onProfileClick = {
+                                        viewModel.openModal(ActiveModal.STUDENT_PROFILE)
+                                    },
+                                    onSearchClick = { viewModel.openModal(ActiveModal.SEARCH) },
+                                    onThemeToggle = { viewModel.toggleTheme() },
+                                    onLockToggle = {
+                                        viewModel.lockApp()
+                                    },
+                                    onControlClick = { viewModel.openModal(ActiveModal.CONTROL_PANEL) },
+                                    onLanguageToggle = { viewModel.toggleLanguage() },
+                                    onNotificationsClick = { viewModel.openModal(ActiveModal.NOTIFICATIONS) },
+                                    onAuthClick = {
+                                        viewModel.openModal(if (uiState.isLoggedIn) ActiveModal.ACCOUNT_PANEL else ActiveModal.LOGIN)
+                                    },
+                                    onSelectPortalMode = { viewModel.selectPortalMode(it) }
+                                )
+                            },
                 bottomBar = {
                     PortalBottomBar(
                         selectedTab = uiState.selectedTab,
@@ -214,6 +378,7 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
                             when (tab) {
                                 BottomTab.HOME -> HomeDashboardContent(
                                     uiState = uiState,
+                                    viewModel = viewModel,
                                     services = viewModel.essentialServices,
                                     onOpenModal = { viewModel.openModal(it) },
                                     onOpenService = { viewModel.openService(it) },
@@ -226,34 +391,79 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
                                     onCopyDeveloperInfo = { copyDeveloperInfo() },
                                     onOpenMap = { openMap(it) },
                                     onDialPhone = { dialPhone(it) },
-                                    onSendEmail = { sendEmail(it) }
+                                    onSendEmail = { sendEmail(it) },
+                                    onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
+                                    onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) }
                                 )
 
                                 BottomTab.ACADEMIC -> AcademicTabScreen(
                                     uiState = uiState,
-                                    onOpenModal = { viewModel.openModal(it) }
+                                    viewModel = viewModel,
+                                    onOpenModal = { viewModel.openModal(it) },
+                                    onDownloadRoutinePdf = { className: String, items: List<ExamRoutineItem>, chooseLoc: Boolean ->
+                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items)
+                                        handlePdfDownload("Exam_Routine_${className.replace(" ", "_")}.pdf", bytes, chooseLoc)
+                                    },
+                                    onPrintRoutinePdf = { className: String, items: List<ExamRoutineItem> ->
+                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items)
+                                        handlePdfPrint("Exam_Routine_$className", bytes)
+                                    },
+                                    onDownloadSyllabusPdf = { className: String, subject: String, items: List<SyllabusItem>, chooseLoc: Boolean ->
+                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items)
+                                        handlePdfDownload("Syllabus_${className.replace(" ", "_")}_${subject.replace(" ", "_")}.pdf", bytes, chooseLoc)
+                                    },
+                                    onPrintSyllabusPdf = { className: String, subject: String, items: List<SyllabusItem> ->
+                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items)
+                                        handlePdfPrint("Syllabus_${className}_$subject", bytes)
+                                    },
+                                    onDownloadResultPdf = { result: StudentResultItem, chooseLoc: Boolean ->
+                                        val bytes = PdfDocumentManager.generateResultPdf(context, result)
+                                        handlePdfDownload("Result_${result.studentId}_${result.roll}.pdf", bytes, chooseLoc)
+                                    },
+                                    onPrintResultPdf = { result: StudentResultItem ->
+                                        val bytes = PdfDocumentManager.generateResultPdf(context, result)
+                                        handlePdfPrint("Result_${result.studentId}", bytes)
+                                    },
+                                    onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
+                                    onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) },
+                                    onShowMessage = { showToastMessage(it) }
                                 )
 
                                 BottomTab.TEACHERS -> TeachersTabScreen(
                                     uiState = uiState,
+                                    viewModel = viewModel,
                                     onSelectDept = { viewModel.updateTeacherDept(it) },
-                                    onDialPhone = { dialPhone(it) }
+                                    onDialPhone = { dialPhone(it) },
+                                    onShowMessage = { showToastMessage(it) }
                                 )
 
                                 BottomTab.STUDENTS -> StudentsTabScreen(
                                     uiState = uiState,
+                                    viewModel = viewModel,
                                     onOpenModal = { viewModel.openModal(it) },
-                                    onToggleClub = { viewModel.toggleClubMembership(it) }
+                                    onToggleClub = { viewModel.toggleClubMembership(it) },
+                                    onDownloadAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem>, chooseLoc: Boolean ->
+                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                                        handlePdfDownload("AdmitCard_${card.studentId}_${card.roll}.pdf", bytes, chooseLoc)
+                                    },
+                                    onPrintAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem> ->
+                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                                        handlePdfPrint("AdmitCard_${card.studentId}", bytes)
+                                    },
+                                    onShowMessage = { showToastMessage(it) }
                                 )
 
                                 BottomTab.ADMISSION_FEES -> AdmissionFeesTabScreen(
                                     uiState = uiState,
                                     onOpenModal = { viewModel.openModal(it) },
                                     onPayFee = { feeId ->
-                                        viewModel.payFee(feeId)
-                                        showToastMessage(
-                                            if (uiState.isBangla) "ফি পরিশোধ সফল হয়েছে!" else "Fee payment successful!"
-                                        )
+                                        viewModel.payFee(feeId).onSuccess {
+                                            showToastMessage(
+                                                if (uiState.isBangla) "ফি পরিশোধ সফল হয়েছে!" else "Fee payment successful!"
+                                            )
+                                        }.onFailure { err ->
+                                            showToastMessage(err.message ?: "Admin access required")
+                                        }
                                     }
                                 )
 
@@ -269,21 +479,34 @@ fun SchoolPortalApp(viewModel: PortalViewModel = viewModel()) {
             }
         }
 
-        PortalModalHost(
-            uiState = uiState,
-            viewModel = viewModel,
-            onPickCampusBannerPhoto = {
-                campusBannerPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onPickPrincipalPhoto = {
-                principalPhotoPicker.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onDialPhone = { dialPhone(it) },
-            onShowMessage = { showToastMessage(it) }
-        )
+                    PortalModalHost(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onPickCampusBannerPhoto = {
+                            campusBannerPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickPrincipalPhoto = {
+                            principalPhotoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onDialPhone = { dialPhone(it) },
+                        onDownloadAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem>, chooseLoc: Boolean ->
+                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                            handlePdfDownload("AdmitCard_${card.studentId}_${card.roll}.pdf", bytes, chooseLoc)
+                        },
+                        onPrintAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem> ->
+                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                            handlePdfPrint("AdmitCard_${card.studentId}", bytes)
+                        },
+                        onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
+                        onPrintPortalPdf = { preview -> printPortalPreviewPdf(preview) },
+                        onShowMessage = { showToastMessage(it) }
+                    )
+                }
+            }
+        }
     }
 }

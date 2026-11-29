@@ -1,21 +1,46 @@
 package com.example.viewmodel
 
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.FirestoreSyncRepository
+import com.example.data.PasswordHasher
+import com.example.data.SavedPortalRecordDto
+import com.example.data.SchoolRepository
 import com.example.model.*
 import com.example.ui.theme.*
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class AcademicSubTab(val labelBn: String, val labelEn: String) {
+    ROUTINE("পরীক্ষার রুটিন", "Exam Routine"),
+    SYLLABUS("সিলেবাস", "Syllabus"),
+    RESULT("ফলাফল", "Results"),
+    CALENDAR("ক্যালেন্ডার", "Calendar")
+}
 
 data class PortalUiState(
     val language: Language = Language.BN,
     val isDarkTheme: Boolean = false,
+    val isAppUnlocked: Boolean = false,
     val isControlMode: Boolean = false,
     val portalMode: PortalMode = PortalMode.STUDENT,
     val selectedTab: BottomTab = BottomTab.HOME,
+    val selectedAcademicSubTab: AcademicSubTab = AcademicSubTab.ROUTINE,
     val activeModal: ActiveModal = ActiveModal.NONE,
+    val currentUser: UserAccount? = null,
+    val googleUserEmail: String? = null,
+    val cloudSavedRecords: List<SavedPortalRecordDto> = emptyList(),
+    val cloudErrorMessage: String? = null,
+    val authErrorMessage: String? = null,
     val heroInfo: HeroBannerInfo = HeroBannerInfo(),
     val stats: SchoolStats = SchoolStats(),
     val studentProfile: StudentProfileInfo = StudentProfileInfo(),
@@ -24,28 +49,102 @@ data class PortalUiState(
     val contactInfo: ContactInfo = ContactInfo(),
     val notifications: List<NotificationEntry> = defaultNotifications(),
     val notices: List<NoticeItem> = defaultNotices(),
-    val teachers: List<TeacherItem> = defaultTeachers(),
-    val studentsDirectory: List<StudentDirectoryItem> = defaultStudents(),
+    val teachers: List<TeacherItem> = emptyList(),
+    val studentsDirectory: List<StudentDirectoryItem> = emptyList(),
     val bloodDonors: List<BloodDonorItem> = defaultBloodDonors(),
-    val examRoutines: List<ExamRoutineItem> = defaultExamRoutines(),
+    val bloodRequests: List<BloodRequestItem> = emptyList(),
+    val examRoutines: List<ExamRoutineItem> = emptyList(),
+    val syllabi: List<SyllabusItem> = emptyList(),
+    val studentResults: List<StudentResultItem> = emptyList(),
+    val admitCards: List<AdmitCardItem> = emptyList(),
+    val securityRequests: List<SecurityRequest> = emptyList(),
+    val managedAccounts: List<UserAccount> = emptyList(),
+    val auditLogs: List<AuditLogEntry> = emptyList(),
     val academicEvents: List<AcademicEventItem> = defaultAcademicEvents(),
-    val feeRecords: List<FeeRecordItem> = defaultFeeRecords(),
+    val feeRecords: List<FeeRecordItem> = emptyList(),
     val libraryBooks: List<LibraryBookItem> = defaultLibraryBooks(),
     val clubs: List<ClubItem> = defaultClubs(),
     val searchQuery: String = "",
+    val selectedClassFilter: String = "Class 10",
+    val selectedSyllabusSubjectFilter: String = "ALL",
+    val selectedResultClassFilter: String = "ALL",
+    val selectedAdmitClassFilter: String = "ALL",
+    val admitCardSearchQuery: String = "",
+    val selectedStudentDirClassFilter: String = "ALL",
+    val studentSearchQuery: String = "",
     val selectedNoticeFilter: String = "ALL",
     val selectedTeacherDept: String = "ALL",
     val selectedBloodGroupFilter: String = "ALL",
+    val bloodDonorAreaQuery: String = "",
     val lastResultLookup: ResultLookupOutcome? = null,
+    val portalCategory: PortalCategory = PortalCategory.RESULT,
+    val portalSubCategory: String? = "1st Term",
+    val portalClass: String = "Class 9",
+    val portalGroup: String? = "Science",
+    val portalRollInput: String = "",
+    val portalSearchError: String? = null,
+    val portalPreview: PortalPreviewRecord? = null,
     val lastSubmittedMessage: String? = null
 ) {
     val unreadCount: Int get() = notifications.count { it.isUnread }
     val isBangla: Boolean get() = language == Language.BN
+    val isLoggedIn: Boolean get() = currentUser != null
+    val isMasterAdmin: Boolean get() = currentUser?.role == UserRole.MASTER_ADMIN
+    val isDirector: Boolean get() = currentUser?.role == UserRole.DIRECTOR
+    val isTeacher: Boolean get() = currentUser?.role == UserRole.TEACHER
+    val isStudent: Boolean get() = currentUser?.role == UserRole.STUDENT
+    val isStaffOrAdmin: Boolean
+        get() = currentUser?.role in listOf(UserRole.MASTER_ADMIN, UserRole.DIRECTOR, UserRole.TEACHER)
+
+    val canEditWebsiteAndFinancials: Boolean
+        get() = currentUser?.role in listOf(UserRole.MASTER_ADMIN, UserRole.DIRECTOR)
+
+    val canManageTeachers: Boolean
+        get() = currentUser?.role in listOf(UserRole.MASTER_ADMIN, UserRole.DIRECTOR)
+
+    val canManageStudents: Boolean
+        get() = currentUser?.role in listOf(UserRole.MASTER_ADMIN, UserRole.DIRECTOR, UserRole.TEACHER)
+
+    val canManageRoutine: Boolean
+        get() = when (currentUser?.role) {
+            UserRole.MASTER_ADMIN, UserRole.DIRECTOR -> true
+            UserRole.TEACHER -> currentUser.teacherPermissions.canManageRoutine
+            else -> false
+        }
+
+    val canManageSyllabus: Boolean
+        get() = when (currentUser?.role) {
+            UserRole.MASTER_ADMIN, UserRole.DIRECTOR -> true
+            UserRole.TEACHER -> currentUser.teacherPermissions.canManageSyllabus
+            else -> false
+        }
+
+    val canManageResult: Boolean
+        get() = when (currentUser?.role) {
+            UserRole.MASTER_ADMIN, UserRole.DIRECTOR -> true
+            UserRole.TEACHER -> currentUser.teacherPermissions.canManageResult
+            else -> false
+        }
+
+    val canManageAdmitCard: Boolean
+        get() = when (currentUser?.role) {
+            UserRole.MASTER_ADMIN, UserRole.DIRECTOR -> true
+            UserRole.TEACHER -> currentUser.teacherPermissions.canManageAdmitCard
+            else -> false
+        }
+
+    val pendingSecurityRequestCount: Int
+        get() = securityRequests.count { it.status == SecurityRequestStatus.PENDING }
 }
 
-class PortalViewModel : ViewModel() {
+class PortalViewModel(
+    val repository: SchoolRepository = SchoolRepository(),
+    private val cloudSync: FirestoreSyncRepository? = null,
+    val currentGoogleUid: String? = null,
+    val currentGoogleEmail: String? = null
+) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(PortalUiState())
+    private val _uiState = MutableStateFlow(PortalUiState(googleUserEmail = currentGoogleEmail))
     val uiState: StateFlow<PortalUiState> = _uiState.asStateFlow()
 
     val essentialServices: List<ServiceCardModel> = listOf(
@@ -65,11 +164,44 @@ class PortalViewModel : ViewModel() {
             titleBn = "ফলাফল অনুসন্ধান",
             titleEn = "Result Search",
             subtitleBn = "রোল ও শ্রেণি দিয়ে মার্কশিট",
-            subtitleEn = "Search grades by roll",
+            subtitleEn = "Personal & class marksheet",
             badgeText = "Live",
             badgeColor = IndigoAccent,
             iconBgColor = SoftIndigoTint,
             iconTintColor = IndigoAccent
+        ),
+        ServiceCardModel(
+            action = ServiceAction.EXAM_ROUTINE,
+            titleBn = "পরীক্ষার রুটিন",
+            titleEn = "Exam Routine",
+            subtitleBn = "Play–১০ম শ্রেণি ও PDF",
+            subtitleEn = "Play–Class 10 & PDF",
+            badgeText = "Updated",
+            badgeColor = AmberAccent,
+            iconBgColor = SoftAmberTint,
+            iconTintColor = AmberAccent
+        ),
+        ServiceCardModel(
+            action = ServiceAction.SYLLABUS,
+            titleBn = "পাঠ্যসূচি ও সিলেবাস",
+            titleEn = "Syllabus Portal",
+            subtitleBn = "বিষয়ভিত্তিক ও All Subjects",
+            subtitleEn = "Subject-wise & All Subjects",
+            badgeText = "PDF",
+            badgeColor = TealAccent,
+            iconBgColor = SoftTealTint,
+            iconTintColor = TealAccent
+        ),
+        ServiceCardModel(
+            action = ServiceAction.ADMIT_CARD,
+            titleBn = "প্রবেশপত্র (Admit Card)",
+            titleEn = "Admit Card",
+            subtitleBn = "রুটিনসহ অফিশিয়াল প্রবেশপত্র",
+            subtitleEn = "With integrated exam routine",
+            badgeText = "Print",
+            badgeColor = DeepNavy,
+            iconBgColor = SoftBlueTint,
+            iconTintColor = DeepNavy
         ),
         ServiceCardModel(
             action = ServiceAction.ACADEMIC_CALENDAR,
@@ -81,17 +213,6 @@ class PortalViewModel : ViewModel() {
             badgeColor = TealAccent,
             iconBgColor = SoftTealTint,
             iconTintColor = TealAccent
-        ),
-        ServiceCardModel(
-            action = ServiceAction.EXAM_ROUTINE,
-            titleBn = "পরীক্ষার রুটিন",
-            titleEn = "Exam Routine",
-            subtitleBn = "অর্ধবার্ষিক ও বার্ষিক সূচি",
-            subtitleEn = "Midterm & final schedule",
-            badgeText = "Updated",
-            badgeColor = AmberAccent,
-            iconBgColor = SoftAmberTint,
-            iconTintColor = AmberAccent
         ),
         ServiceCardModel(
             action = ServiceAction.E_LIBRARY,
@@ -150,6 +271,581 @@ class PortalViewModel : ViewModel() {
         )
     )
 
+    private var activeGoogleUid: String? = currentGoogleUid
+    private var cloudSyncJob: Job? = null
+
+    init {
+        refreshFromRepository()
+        activeGoogleUid?.takeIf { it.isNotBlank() }?.let { startCloudSyncIfAuthenticated(it) }
+    }
+
+    fun updateGoogleSession(uid: String?, email: String?, displayName: String?) {
+        _uiState.update { it.copy(googleUserEmail = email) }
+        val cleanUid = uid?.takeIf { it.isNotBlank() }
+        if (cleanUid == activeGoogleUid) return
+        activeGoogleUid = cleanUid
+        cloudSyncJob?.cancel()
+        cloudSyncJob = null
+        if (cleanUid != null) {
+            startCloudSyncIfAuthenticated(cleanUid)
+        } else {
+            _uiState.update { it.copy(cloudSavedRecords = emptyList(), cloudErrorMessage = null) }
+        }
+    }
+
+    private fun startCloudSyncIfAuthenticated(uid: String) {
+        val sync = cloudSync ?: return
+        cloudSyncJob?.cancel()
+        cloudSyncJob = viewModelScope.launch {
+            launch {
+                sync.ensureUserProfile(
+                    portalMode = _uiState.value.portalMode,
+                    language = _uiState.value.language
+                )
+            }
+
+            launch {
+                sync.observeSavedRecords(uid)
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val root = firestoreError ?: error
+                        Log.w("PortalVM", "Saved records sync error", root)
+                        _uiState.update { it.copy(cloudErrorMessage = root.message) }
+                    }
+                    .collect { records ->
+                        _uiState.update { it.copy(cloudSavedRecords = records, cloudErrorMessage = null) }
+                    }
+            }
+
+            launch {
+                sync.observeExamRoutines()
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w("PortalVM", "Cloud exam routines sync error", error)
+                    }
+                    .collect { cloudItems ->
+                        if (cloudItems.isNotEmpty()) {
+                            _uiState.update { state ->
+                                val existingIds = state.examRoutines.map { it.id }.toSet()
+                                val extra = cloudItems.filter { it.id !in existingIds }
+                                if (extra.isEmpty()) state else state.copy(examRoutines = extra + state.examRoutines)
+                            }
+                        }
+                    }
+            }
+
+            launch {
+                sync.observeSyllabi()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { cloudItems ->
+                        if (cloudItems.isNotEmpty()) {
+                            _uiState.update { state ->
+                                val existingIds = state.syllabi.map { it.id }.toSet()
+                                val extra = cloudItems.filter { it.id !in existingIds }
+                                if (extra.isEmpty()) state else state.copy(syllabi = extra + state.syllabi)
+                            }
+                        }
+                    }
+            }
+
+            launch {
+                sync.observeNotices()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { cloudItems ->
+                        if (cloudItems.isNotEmpty()) {
+                            _uiState.update { state ->
+                                val existingIds = state.notices.map { it.id }.toSet()
+                                val extra = cloudItems.filter { it.id !in existingIds }
+                                if (extra.isEmpty()) state else state.copy(notices = extra + state.notices)
+                            }
+                        }
+                    }
+            }
+
+            launch {
+                sync.observeTeachers()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { cloudItems ->
+                        if (cloudItems.isNotEmpty()) {
+                            _uiState.update { state ->
+                                val existingIds = state.teachers.map { it.id }.toSet()
+                                val extra = cloudItems.filter { it.id !in existingIds }
+                                if (extra.isEmpty()) state else state.copy(teachers = extra + state.teachers)
+                            }
+                        }
+                    }
+            }
+
+            launch {
+                sync.observeBloodDonors()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { cloudItems ->
+                        if (cloudItems.isNotEmpty()) {
+                            _uiState.update { state ->
+                                val existingIds = state.bloodDonors.map { it.id }.toSet()
+                                val extra = cloudItems.filter { it.id !in existingIds }
+                                if (extra.isEmpty()) state else state.copy(bloodDonors = extra + state.bloodDonors)
+                            }
+                        }
+                    }
+            }
+
+            launch {
+                sync.observeBloodRequests()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { cloudItems ->
+                        _uiState.update { it.copy(bloodRequests = cloudItems) }
+                    }
+            }
+        }
+    }
+
+    fun refreshFromRepository() {
+        val currentUid = _uiState.value.currentUser?.uid
+        val refreshedUser = currentUid?.let { repository.getAccountByUid(it) }
+        val classFilter = refreshedUser?.takeIf { it.role == UserRole.STUDENT }?.className
+            ?: _uiState.value.selectedClassFilter
+
+        _uiState.update { state ->
+            state.copy(
+                currentUser = refreshedUser,
+                teachers = repository.getTeachers(),
+                studentsDirectory = repository.getVisibleStudents(currentUid),
+                studentProfile = repository.getStudentProfileForSession(currentUid) ?: StudentProfileInfo(),
+                examRoutines = repository.getVisibleRoutines(currentUid),
+                syllabi = repository.getVisibleSyllabi(currentUid),
+                studentResults = repository.getVisibleResults(currentUid),
+                admitCards = repository.getVisibleAdmitCards(currentUid),
+                feeRecords = repository.getFees(),
+                selectedClassFilter = classFilter,
+                securityRequests = if (currentUid != null) repository.getSecurityRequests(currentUid).getOrDefault(emptyList()) else emptyList(),
+                managedAccounts = if (refreshedUser?.role == UserRole.MASTER_ADMIN) repository.getAllAccountsForAdmin(currentUid).getOrDefault(emptyList()) else emptyList(),
+                auditLogs = if (refreshedUser?.role == UserRole.MASTER_ADMIN) repository.getAuditLogs(currentUid).getOrDefault(emptyList()) else emptyList()
+            )
+        }
+    }
+
+    // ==================== APP MASTER LOCK & AUTH/RBAC ACTIONS ====================
+
+    fun unlockApp(passwordInput: String): Result<Unit> {
+        val clean = passwordInput.trim()
+        if (clean.isEmpty()) {
+            val msg = if (_uiState.value.isBangla) {
+                "অ্যাপ আনলক করতে ১০ সংখ্যার পাসওয়ার্ড দিন"
+            } else {
+                "Enter the 10-digit App Master Password to unlock"
+            }
+            _uiState.update { it.copy(authErrorMessage = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        return if (PasswordHasher.verifyAppMasterPassword(clean)) {
+            _uiState.update { it.copy(isAppUnlocked = true, authErrorMessage = null) }
+            Result.success(Unit)
+        } else {
+            val msg = if (_uiState.value.isBangla) {
+                "ভুল অ্যাপ পাসওয়ার্ড। অনুগ্রহ করে সঠিক ১০ সংখ্যার পাসওয়ার্ড দিন।"
+            } else {
+                "Incorrect App Master Password. Please try again."
+            }
+            _uiState.update { it.copy(authErrorMessage = msg) }
+            Result.failure(SecurityException(msg))
+        }
+    }
+
+    fun lockApp() {
+        _uiState.update {
+            it.copy(
+                isAppUnlocked = false,
+                isControlMode = false,
+                activeModal = ActiveModal.NONE,
+                authErrorMessage = null
+            )
+        }
+    }
+
+    private fun applyAuthenticatedAccount(account: UserAccount, closeModal: Boolean = true) {
+        val mode = when (account.role) {
+            UserRole.MASTER_ADMIN, UserRole.DIRECTOR -> PortalMode.ADMIN
+            UserRole.TEACHER -> PortalMode.TEACHER
+            UserRole.STUDENT -> PortalMode.STUDENT
+        }
+        _uiState.update {
+            it.copy(
+                currentUser = account,
+                isControlMode = account.role != UserRole.STUDENT,
+                portalMode = mode,
+                authErrorMessage = null,
+                activeModal = if (closeModal) ActiveModal.NONE else it.activeModal,
+                selectedClassFilter = account.className ?: it.selectedClassFilter
+            )
+        }
+        refreshFromRepository()
+    }
+
+    fun login(userId: String, password: String): Result<UserAccount> {
+        val res = repository.authenticate(userId, password)
+        res.onSuccess { account ->
+            applyAuthenticatedAccount(account)
+        }.onFailure { err ->
+            _uiState.update { it.copy(authErrorMessage = err.message) }
+        }
+        return res
+    }
+
+    fun loginWithPhoneFast(phone: String, guestName: String = ""): Result<UserAccount> {
+        val res = repository.authenticateByPhoneFast(phone, guestName)
+        res.onSuccess { account ->
+            applyAuthenticatedAccount(account)
+        }.onFailure { err ->
+            _uiState.update { it.copy(authErrorMessage = err.message) }
+        }
+        return res
+    }
+
+    fun fastLoginStudent(): Result<UserAccount> {
+        val res = repository.fastLoginStudent()
+        res.onSuccess { account ->
+            applyAuthenticatedAccount(account)
+        }.onFailure { err ->
+            _uiState.update { it.copy(authErrorMessage = err.message) }
+        }
+        return res
+    }
+
+    fun completeGoogleSignInLogin(email: String?, displayName: String?): Result<UserAccount> {
+        val safeEmail = email?.trim().orEmpty()
+        if (safeEmail.isBlank()) {
+            return Result.failure(IllegalArgumentException("Google account email not found"))
+        }
+        _uiState.update { it.copy(googleUserEmail = safeEmail) }
+        val res = repository.loginOrLinkWithGoogleEmail(safeEmail, displayName)
+        res.onSuccess { account ->
+            applyAuthenticatedAccount(account)
+        }.onFailure { err ->
+            _uiState.update { it.copy(authErrorMessage = err.message) }
+        }
+        return res
+    }
+
+    fun logout() {
+        _uiState.update {
+            it.copy(
+                currentUser = null,
+                isControlMode = false,
+                portalMode = PortalMode.STUDENT,
+                authErrorMessage = null,
+                lastResultLookup = null,
+                portalPreview = null,
+                portalSearchError = null,
+                activeModal = ActiveModal.NONE
+            )
+        }
+        refreshFromRepository()
+    }
+
+    fun clearAuthError() {
+        _uiState.update { it.copy(authErrorMessage = null) }
+    }
+
+    fun changeOwnPassword(currentPassword: String, newPassword: String): Result<Unit> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Sign in required"))
+        val res = repository.changeOwnPassword(uid, currentPassword, newPassword)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun submitSecurityChangeRequest(
+        userId: String,
+        requestType: SecurityRequestType,
+        requestedNewUserId: String?,
+        requestedNewPassword: String?,
+        reason: String
+    ): Result<SecurityRequest> {
+        val res = repository.requestSecurityChange(
+            userId = userId,
+            requestType = requestType,
+            requestedNewUserId = requestedNewUserId,
+            requestedNewPassword = requestedNewPassword,
+            reason = reason
+        )
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun approveSecurityRequest(requestId: String): Result<SecurityRequest> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Master Admin sign-in required"))
+        val res = repository.approveSecurityRequest(uid, requestId)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun rejectSecurityRequest(requestId: String): Result<SecurityRequest> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Master Admin sign-in required"))
+        val res = repository.rejectSecurityRequest(uid, requestId)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun resetUserPasswordByMaster(targetUid: String, newPassword: String): Result<UserAccount> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Master Admin sign-in required"))
+        val res = repository.resetUserPasswordByMaster(uid, targetUid, newPassword)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun toggleAccountLock(targetUid: String, lock: Boolean): Result<UserAccount> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Master Admin sign-in required"))
+        val res = repository.lockUnlockAccount(uid, targetUid, lock)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    fun updateTeacherPermissions(targetUid: String, perms: TeacherPermissions): Result<UserAccount> {
+        val uid = _uiState.value.currentUser?.uid
+            ?: return Result.failure(SecurityException("Master Admin sign-in required"))
+        val res = repository.updateTeacherPermissions(uid, targetUid, perms)
+        if (res.isSuccess) refreshFromRepository()
+        return res
+    }
+
+    // ==================== ROUTINE, SYLLABUS, RESULT, ADMIT CARD ====================
+
+    fun upsertExamRoutine(item: ExamRoutineItem): Result<ExamRoutineItem> {
+        val res = repository.upsertRoutine(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertExamRoutine(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteExamRoutine(routineId: String): Result<Unit> {
+        val res = repository.deleteRoutine(_uiState.value.currentUser?.uid, routineId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteExamRoutine(routineId) }
+            }
+        }
+        return res
+    }
+
+    fun toggleRoutinePublish(routineId: String): Result<ExamRoutineItem> {
+        val res = repository.toggleRoutinePublish(_uiState.value.currentUser?.uid, routineId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertExamRoutine(saved) }
+            }
+        }
+        return res
+    }
+
+    fun upsertSyllabus(item: SyllabusItem): Result<SyllabusItem> {
+        val res = repository.upsertSyllabus(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertSyllabus(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteSyllabus(syllabusId: String): Result<Unit> {
+        val res = repository.deleteSyllabus(_uiState.value.currentUser?.uid, syllabusId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteSyllabus(syllabusId) }
+            }
+        }
+        return res
+    }
+
+    fun toggleSyllabusPublish(syllabusId: String): Result<SyllabusItem> {
+        val res = repository.toggleSyllabusPublish(_uiState.value.currentUser?.uid, syllabusId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertSyllabus(saved) }
+            }
+        }
+        return res
+    }
+
+    fun upsertResult(item: StudentResultItem): Result<StudentResultItem> {
+        val res = repository.upsertResult(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertResult(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteResult(resultId: String): Result<Unit> {
+        val res = repository.deleteResult(_uiState.value.currentUser?.uid, resultId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteResult(resultId) }
+            }
+        }
+        return res
+    }
+
+    fun toggleResultPublish(resultId: String): Result<StudentResultItem> {
+        val res = repository.toggleResultPublish(_uiState.value.currentUser?.uid, resultId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertResult(saved) }
+            }
+        }
+        return res
+    }
+
+    fun upsertAdmitCard(item: AdmitCardItem): Result<AdmitCardItem> {
+        val res = repository.upsertAdmitCard(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertAdmitCard(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteAdmitCard(cardId: String): Result<Unit> {
+        val res = repository.deleteAdmitCard(_uiState.value.currentUser?.uid, cardId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteAdmitCard(cardId) }
+            }
+        }
+        return res
+    }
+
+    fun toggleAdmitCardPublish(cardId: String): Result<AdmitCardItem> {
+        val res = repository.toggleAdmitCardPublish(_uiState.value.currentUser?.uid, cardId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertAdmitCard(saved) }
+            }
+        }
+        return res
+    }
+
+    // ==================== STUDENT & TEACHER CRUD + SELF-REGISTRATION ====================
+
+    fun upsertStudent(item: StudentDirectoryItem): Result<StudentDirectoryItem> {
+        val res = repository.upsertStudent(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertStudent(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteStudent(studentDocId: String): Result<Unit> {
+        val res = repository.deleteStudent(_uiState.value.currentUser?.uid, studentDocId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteStudent(studentDocId) }
+            }
+        }
+        return res
+    }
+
+    fun upsertTeacher(item: TeacherItem): Result<TeacherItem> {
+        val res = repository.upsertTeacher(_uiState.value.currentUser?.uid, item)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            val saved = res.getOrNull()
+            if (saved != null && cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertTeacher(saved) }
+            }
+        }
+        return res
+    }
+
+    fun deleteTeacher(teacherId: String): Result<Unit> {
+        val res = repository.deleteTeacher(_uiState.value.currentUser?.uid, teacherId)
+        if (res.isSuccess) {
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.deleteTeacher(teacherId) }
+            }
+        }
+        return res
+    }
+
+    fun registerStudentAccount(
+        fullName: String,
+        studentId: String,
+        className: String,
+        section: String,
+        session: String,
+        roll: String,
+        userIdInput: String,
+        bloodGroup: String,
+        guardianName: String,
+        guardianPhone: String,
+        passwordInput: String
+    ): Result<UserAccount> {
+        val res = repository.registerStudentAccount(
+            actorUid = _uiState.value.currentUser?.uid,
+            fullName = fullName,
+            studentId = studentId,
+            className = className,
+            section = section,
+            session = session,
+            roll = roll,
+            userIdInput = userIdInput,
+            bloodGroup = bloodGroup,
+            guardianName = guardianName,
+            guardianPhone = guardianPhone,
+            passwordInput = passwordInput
+        )
+        return res.map { (account, dirItem) ->
+            refreshFromRepository()
+            if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+                viewModelScope.launch { cloudSync.upsertStudent(dirItem) }
+            }
+            account
+        }.onFailure { err ->
+            _uiState.update { it.copy(authErrorMessage = err.message) }
+        }
+    }
+
+    // ==================== EXISTING UI CONTROLS & FILTERS ====================
+
     fun toggleLanguage() {
         _uiState.update { state ->
             state.copy(language = if (state.language == Language.BN) Language.EN else Language.BN)
@@ -161,6 +857,10 @@ class PortalViewModel : ViewModel() {
     }
 
     fun toggleControlMode() {
+        if (!_uiState.value.isStaffOrAdmin) {
+            openModal(ActiveModal.LOGIN)
+            return
+        }
         _uiState.update { it.copy(isControlMode = !it.isControlMode) }
     }
 
@@ -172,27 +872,114 @@ class PortalViewModel : ViewModel() {
         _uiState.update { it.copy(selectedTab = tab) }
     }
 
+    fun selectAcademicSubTab(subTab: AcademicSubTab) {
+        _uiState.update { it.copy(selectedAcademicSubTab = subTab) }
+    }
+
+    fun updateClassFilter(className: String) {
+        val user = _uiState.value.currentUser
+        if (user?.role == UserRole.STUDENT && user.className != null) {
+            _uiState.update { it.copy(selectedClassFilter = user.className) }
+        } else {
+            _uiState.update { it.copy(selectedClassFilter = className, selectedSyllabusSubjectFilter = "ALL") }
+        }
+    }
+
+    fun updateSyllabusSubjectFilter(subject: String) {
+        _uiState.update { it.copy(selectedSyllabusSubjectFilter = subject) }
+    }
+
+    fun updateResultClassFilter(className: String) {
+        _uiState.update { it.copy(selectedResultClassFilter = className) }
+    }
+
+    fun updateAdmitCardFilter(className: String) {
+        _uiState.update { it.copy(selectedAdmitClassFilter = className) }
+    }
+
+    fun updateAdmitCardSearch(query: String) {
+        _uiState.update { it.copy(admitCardSearchQuery = query) }
+    }
+
+    fun updateStudentDirFilter(className: String) {
+        _uiState.update { it.copy(selectedStudentDirClassFilter = className) }
+    }
+
+    fun updateStudentDirSearch(query: String) {
+        _uiState.update { it.copy(studentSearchQuery = query) }
+    }
+
+    fun updateBloodDonorAreaQuery(query: String) {
+        _uiState.update { it.copy(bloodDonorAreaQuery = query) }
+    }
+
     fun openModal(modal: ActiveModal) {
-        _uiState.update { it.copy(activeModal = modal) }
+        val masterAdminOnly = setOf(
+            ActiveModal.SECURITY_REQUESTS,
+            ActiveModal.USER_MANAGEMENT,
+            ActiveModal.AUDIT_LOG
+        )
+        if (modal in masterAdminOnly && !_uiState.value.isMasterAdmin) {
+            _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
+            return
+        }
+        val directorOrMasterOnly = setOf(
+            ActiveModal.EDIT_HERO,
+            ActiveModal.EDIT_STATS,
+            ActiveModal.EDIT_PRINCIPAL,
+            ActiveModal.EDIT_CONTACT
+        )
+        if (modal in directorOrMasterOnly && !_uiState.value.canEditWebsiteAndFinancials) {
+            _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
+            return
+        }
+        if (modal == ActiveModal.CONTROL_PANEL && !_uiState.value.isStaffOrAdmin) {
+            _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
+            return
+        }
+        if (modal == ActiveModal.ADMIT_CARD && !_uiState.value.isLoggedIn) {
+            _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
+            return
+        }
+        _uiState.update { it.copy(activeModal = modal, authErrorMessage = null) }
     }
 
     fun closeModal() {
-        _uiState.update { it.copy(activeModal = ActiveModal.NONE) }
+        _uiState.update { it.copy(activeModal = ActiveModal.NONE, authErrorMessage = null) }
     }
 
     fun openService(action: ServiceAction) {
-        val modal = when (action) {
-            ServiceAction.ONLINE_ADMISSION -> ActiveModal.ADMISSION_FORM
-            ServiceAction.RESULT_SEARCH -> ActiveModal.RESULT_SEARCH
-            ServiceAction.ACADEMIC_CALENDAR -> ActiveModal.ACADEMIC_CALENDAR
-            ServiceAction.EXAM_ROUTINE -> ActiveModal.EXAM_ROUTINE
-            ServiceAction.E_LIBRARY -> ActiveModal.E_LIBRARY
-            ServiceAction.FEES_PAYMENT -> ActiveModal.FEES_PAYMENT
-            ServiceAction.CLUBS -> ActiveModal.CLUBS
-            ServiceAction.BLOOD_DONOR -> ActiveModal.BLOOD_DONORS
-            ServiceAction.EMERGENCY_HELPDESK -> ActiveModal.EMERGENCY_HELPDESK
+        when (action) {
+            ServiceAction.EXAM_ROUTINE -> {
+                _uiState.update {
+                    it.copy(selectedTab = BottomTab.ACADEMIC, selectedAcademicSubTab = AcademicSubTab.ROUTINE, activeModal = ActiveModal.NONE)
+                }
+            }
+            ServiceAction.SYLLABUS -> {
+                _uiState.update {
+                    it.copy(selectedTab = BottomTab.ACADEMIC, selectedAcademicSubTab = AcademicSubTab.SYLLABUS, activeModal = ActiveModal.NONE)
+                }
+            }
+            ServiceAction.RESULT_SEARCH -> {
+                _uiState.update {
+                    it.copy(selectedTab = BottomTab.ACADEMIC, selectedAcademicSubTab = AcademicSubTab.RESULT, activeModal = ActiveModal.NONE)
+                }
+            }
+            ServiceAction.ADMIT_CARD -> {
+                if (!_uiState.value.isLoggedIn) {
+                    openModal(ActiveModal.LOGIN)
+                } else {
+                    openModal(ActiveModal.ADMIT_CARD)
+                }
+            }
+            ServiceAction.ONLINE_ADMISSION -> openModal(ActiveModal.ADMISSION_FORM)
+            ServiceAction.ACADEMIC_CALENDAR -> openModal(ActiveModal.ACADEMIC_CALENDAR)
+            ServiceAction.E_LIBRARY -> openModal(ActiveModal.E_LIBRARY)
+            ServiceAction.FEES_PAYMENT -> openModal(ActiveModal.FEES_PAYMENT)
+            ServiceAction.CLUBS -> openModal(ActiveModal.CLUBS)
+            ServiceAction.BLOOD_DONOR -> openModal(ActiveModal.BLOOD_DONORS)
+            ServiceAction.EMERGENCY_HELPDESK -> openModal(ActiveModal.EMERGENCY_HELPDESK)
         }
-        openModal(modal)
     }
 
     fun markAllNotificationsRead() {
@@ -224,7 +1011,10 @@ class PortalViewModel : ViewModel() {
         titleEn: String,
         taglineBn: String,
         taglineEn: String
-    ) {
+    ): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can edit Hero banner"))
+        }
         _uiState.update { state ->
             state.copy(
                 heroInfo = state.heroInfo.copy(
@@ -238,9 +1028,13 @@ class PortalViewModel : ViewModel() {
                 activeModal = ActiveModal.NONE
             )
         }
+        return Result.success(Unit)
     }
 
-    fun updateStats(students: String, teachers: String, passRate: String, campusAreaBn: String) {
+    fun updateStats(students: String, teachers: String, passRate: String, campusAreaBn: String): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can edit campus statistics"))
+        }
         _uiState.update { state ->
             state.copy(
                 stats = state.stats.copy(
@@ -253,9 +1047,13 @@ class PortalViewModel : ViewModel() {
                 activeModal = ActiveModal.NONE
             )
         }
+        return Result.success(Unit)
     }
 
-    fun updatePrincipalInfo(nameBn: String, designationBn: String, quoteBn: String) {
+    fun updatePrincipalInfo(nameBn: String, designationBn: String, quoteBn: String): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can edit Principal info"))
+        }
         _uiState.update { state ->
             state.copy(
                 principalInfo = state.principalInfo.copy(
@@ -266,18 +1064,27 @@ class PortalViewModel : ViewModel() {
                 activeModal = ActiveModal.NONE
             )
         }
+        return Result.success(Unit)
     }
 
-    fun updatePrincipalPhoto(uri: Uri?) {
+    fun updatePrincipalPhoto(uri: Uri?): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can update Principal photo"))
+        }
         _uiState.update { state ->
             state.copy(principalInfo = state.principalInfo.copy(customPhotoUri = uri))
         }
+        return Result.success(Unit)
     }
 
-    fun updateCampusBannerPhoto(uri: Uri?) {
+    fun updateCampusBannerPhoto(uri: Uri?): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can update campus banner"))
+        }
         _uiState.update { state ->
             state.copy(heroInfo = state.heroInfo.copy(customBannerUri = uri))
         }
+        return Result.success(Unit)
     }
 
     fun updateContactInfo(
@@ -287,7 +1094,10 @@ class PortalViewModel : ViewModel() {
         emergencyHelpline: String,
         email: String,
         hoursBn: String
-    ) {
+    ): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can edit Contact info"))
+        }
         _uiState.update { state ->
             state.copy(
                 contactInfo = state.contactInfo.copy(
@@ -301,34 +1111,27 @@ class PortalViewModel : ViewModel() {
                 activeModal = ActiveModal.NONE
             )
         }
+        return Result.success(Unit)
     }
 
     fun lookupResult(rollInput: String, classInput: String) {
+        val currentUser = _uiState.value.currentUser
         val trimmedRoll = rollInput.trim()
-        val matched = _uiState.value.studentsDirectory.find { it.roll == trimmedRoll }
+        val visibleResults = repository.getVisibleResults(currentUser?.uid)
+        val matched = visibleResults.find {
+            it.roll == trimmedRoll && (classInput.isBlank() || it.className.equals(classInput, ignoreCase = true))
+        }
         val outcome = if (matched != null) {
             ResultLookupOutcome(
                 found = true,
-                studentNameBn = matched.nameBn,
-                studentNameEn = matched.nameEn,
-                classLabel = classInput.ifBlank { matched.classBn },
+                studentNameBn = matched.studentNameBn,
+                studentNameEn = matched.studentNameEn,
+                classLabel = "${matched.className} (${matched.section})",
                 roll = matched.roll,
                 gpa = matched.gpa,
-                grade = if (matched.gpa == "5.00") "A+" else "A",
-                statusBn = "উত্তীর্ণ (মেধা তালিকা)",
-                statusEn = "Passed (Merit List)"
-            )
-        } else if (trimmedRoll.isNotEmpty()) {
-            ResultLookupOutcome(
-                found = true,
-                studentNameBn = "নমুনা শিক্ষার্থী #$trimmedRoll",
-                studentNameEn = "Student Roll #$trimmedRoll",
-                classLabel = classInput,
-                roll = trimmedRoll,
-                gpa = "4.85",
-                grade = "A",
-                statusBn = "উত্তীর্ণ",
-                statusEn = "Passed"
+                grade = matched.grade,
+                statusBn = matched.remarksBn,
+                statusEn = matched.remarksEn
             )
         } else {
             ResultLookupOutcome(found = false)
@@ -336,17 +1139,472 @@ class PortalViewModel : ViewModel() {
         _uiState.update { it.copy(lastResultLookup = outcome) }
     }
 
-    fun payFee(feeId: String) {
+    fun selectPortalCategory(category: PortalCategory) {
         _uiState.update { state ->
+            val subs = category.subCategories()
             state.copy(
-                feeRecords = state.feeRecords.map { fee ->
-                    if (fee.id == feeId) fee.copy(isPaid = true) else fee
-                }
+                portalCategory = category,
+                portalSubCategory = subs.firstOrNull(),
+                portalSearchError = null,
+                portalPreview = null
             )
         }
     }
 
-    fun toggleClubMembership(clubId: String) {
+    fun selectPortalSubCategory(subCategory: String) {
+        _uiState.update { state ->
+            val valid = state.portalCategory.subCategories()
+            val chosen = if (subCategory in valid) subCategory else valid.firstOrNull()
+            state.copy(
+                portalSubCategory = chosen,
+                portalSearchError = null
+            )
+        }
+    }
+
+    fun selectPortalClass(className: String) {
+        _uiState.update { state ->
+            val validClass = if (className in PORTAL_CLASSES) className else PORTAL_CLASSES.first()
+            state.copy(
+                portalClass = validClass,
+                portalGroup = if (validClass == "Class 9") (state.portalGroup ?: PORTAL_CLASS9_GROUPS.first()) else null,
+                portalSearchError = null,
+                portalPreview = null
+            )
+        }
+    }
+
+    fun selectPortalGroup(group: String) {
+        _uiState.update { state ->
+            if (state.portalClass != "Class 9") {
+                state.copy(portalGroup = null)
+            } else {
+                val chosen = if (group in PORTAL_CLASS9_GROUPS) group else PORTAL_CLASS9_GROUPS.first()
+                state.copy(portalGroup = chosen, portalSearchError = null)
+            }
+        }
+    }
+
+    fun updatePortalRollInput(roll: String) {
+        _uiState.update { it.copy(portalRollInput = roll.take(24), portalSearchError = null) }
+    }
+
+    fun searchAcademicPortal(): Result<PortalPreviewRecord> {
+        val state = _uiState.value
+        val roll = state.portalRollInput.trim()
+        if (roll.isEmpty()) {
+            val msg = if (state.isBangla) {
+                "অনুগ্রহ করে রোল নম্বর লিখুন।"
+            } else {
+                "Please enter a Roll Number."
+            }
+            _uiState.update { it.copy(portalSearchError = msg, portalPreview = null) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        if (!roll.all { it.isLetterOrDigit() || it == '-' }) {
+            val msg = if (state.isBangla) {
+                "সঠিক রোল নম্বর দিন (সংখ্যা বা অক্ষর)।"
+            } else {
+                "Enter a valid Roll Number (digits or letters only)."
+            }
+            _uiState.update { it.copy(portalSearchError = msg, portalPreview = null) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+
+        val category = state.portalCategory
+        val allowedSubs = category.subCategories()
+        val subCat = if (allowedSubs.isNotEmpty()) {
+            state.portalSubCategory?.takeIf { it in allowedSubs } ?: allowedSubs.first()
+        } else null
+
+        val cls = if (state.portalClass in PORTAL_CLASSES) state.portalClass else "Class 9"
+        val group = if (cls == "Class 9") {
+            state.portalGroup?.takeIf { it in PORTAL_CLASS9_GROUPS } ?: PORTAL_CLASS9_GROUPS.first()
+        } else null
+
+        val user = state.currentUser
+        if (user?.role == UserRole.STUDENT &&
+            (category == PortalCategory.RESULT || category == PortalCategory.ADMIT_CARD) &&
+            !user.roll.isNullOrBlank() &&
+            !user.roll.equals(roll, ignoreCase = true)
+        ) {
+            val msg = if (state.isBangla) {
+                "শিক্ষার্থীরা শুধুমাত্র নিজ রোল (${user.roll}) অনুযায়ী ফলাফল ও প্রবেশপত্র দেখতে পারবেন।"
+            } else {
+                "Access restricted: Students can only view Result / Admit Card for their own Roll (${user.roll})."
+            }
+            _uiState.update { it.copy(portalSearchError = msg, portalPreview = null) }
+            return Result.failure(SecurityException(msg))
+        }
+
+        val preview = buildPortalPreviewRecord(
+            state = state,
+            category = category,
+            subCategory = subCat,
+            className = cls,
+            groupName = group,
+            roll = roll
+        )
+        _uiState.update { it.copy(portalPreview = preview, portalSearchError = null) }
+        return Result.success(preview)
+    }
+
+    private fun buildPortalPreviewRecord(
+        state: PortalUiState,
+        category: PortalCategory,
+        subCategory: String?,
+        className: String,
+        groupName: String?,
+        roll: String
+    ): PortalPreviewRecord {
+        val dirStudent = state.studentsDirectory.find {
+            it.roll.equals(roll, ignoreCase = true) && it.className.equals(className, ignoreCase = true)
+        }
+        val studentNameBn = dirStudent?.nameBn ?: "শিক্ষার্থী (রোল $roll)"
+        val studentNameEn = dirStudent?.nameEn ?: "Student (Roll $roll)"
+        val studentId = dirStudent?.studentId ?: "MKGS-2026-${className.filter { it.isDigit() }.ifBlank { "KG" }}-$roll"
+        val classGroupLabel = if (groupName != null) "$className • $groupName" else className
+        val seed = (roll.hashCode() and 0x7FFF) + className.length * 7
+
+        return when (category) {
+            PortalCategory.ADMISSION -> {
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = null,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = studentNameBn,
+                    studentNameEn = studentNameEn,
+                    studentId = studentId,
+                    titleEn = "Admission Status & Eligibility",
+                    titleBn = "ভর্তি আবেদন ও যোগ্যতা বিবরণী",
+                    subtitleEn = "$classGroupLabel • Roll/Serial: $roll • Session 2026",
+                    subtitleBn = "$classGroupLabel • রোল/সিরিয়াল: $roll • শিক্ষাবর্ষ ২০২৬",
+                    statusBadgeEn = "Eligible • Seat Open",
+                    statusBadgeBn = "যোগ্য • আসন খালি আছে",
+                    metrics = listOf(
+                        PortalPreviewMetric("Applicant Roll", "আবেদন রোল", roll),
+                        PortalPreviewMetric("Form Fee", "ফরম ফি", "৳ 200"),
+                        PortalPreviewMetric("Available Seats", "আসন সংখ্যা", "${32 + (seed % 9)} / 45")
+                    ),
+                    tableHeadersEn = listOf("Requirement / Step", "Status", "Remarks"),
+                    tableHeadersBn = listOf("ধাপ / কাগজপত্র", "অবস্থা", "মন্তব্য"),
+                    tableRows = listOf(
+                        listOf("Birth Registration Copy", "Required", "Original + 1 Photocopy"),
+                        listOf("Passport Size Photos", "Required", "2 Copies (Recent)"),
+                        listOf("Guardian NID Copy", "Required", "Father or Mother"),
+                        listOf("Previous Academic Record", if (className in listOf("Play", "KG", "Class 1")) "Optional" else "Required", "TC / Progress Report"),
+                        listOf("Admission Assessment", "Verified", "Oral & Written Evaluation")
+                    ),
+                    footerNoteEn = "Submit documents at the school office between 9:00 AM and 2:00 PM.",
+                    footerNoteBn = "সকাল ৯টা থেকে দুপুর ২টার মধ্যে স্কুল অফিসে কাগজপত্র জমা দিন।"
+                )
+            }
+
+            PortalCategory.ADMIT_CARD -> {
+                val matchedCard = state.admitCards.find {
+                    it.roll.equals(roll, ignoreCase = true) && it.className.equals(className, ignoreCase = true)
+                }
+                val center = matchedCard?.examCenterEn ?: "Mogolbasa Kindergarten & Garden School (Main Campus)"
+                val examDates = matchedCard?.examDateRange ?: "01 Dec 2026 – 10 Dec 2026"
+                val seatRoom = "Building A, Room ${101 + (seed % 6)}, Seat ${(roll.toIntOrNull() ?: 12)}"
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = null,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = matchedCard?.studentNameBn ?: studentNameBn,
+                    studentNameEn = matchedCard?.studentNameEn ?: studentNameEn,
+                    studentId = matchedCard?.studentId ?: studentId,
+                    titleEn = "Official Examination Admit Card",
+                    titleBn = "অফিশিয়াল পরীক্ষার প্রবেশপত্র",
+                    subtitleEn = "$classGroupLabel • Roll: $roll • Annual Examination 2026",
+                    subtitleBn = "$classGroupLabel • রোল: $roll • বার্ষিক পরীক্ষা ২০২৬",
+                    statusBadgeEn = "Approved & Valid",
+                    statusBadgeBn = "অনুমোদিত ও বৈধ",
+                    metrics = listOf(
+                        PortalPreviewMetric("Roll No", "রোল নম্বর", roll),
+                        PortalPreviewMetric("Student ID", "শিক্ষার্থী আইডি", matchedCard?.studentId ?: studentId),
+                        PortalPreviewMetric("Session", "শিক্ষাবর্ষ", "2026")
+                    ),
+                    tableHeadersEn = listOf("Field", "Details", "Note"),
+                    tableHeadersBn = listOf("বিবরণ", "তথ্য", "নির্দেশনা"),
+                    tableRows = listOf(
+                        listOf("Examinee Name", matchedCard?.studentNameEn ?: studentNameEn, matchedCard?.studentNameBn ?: studentNameBn),
+                        listOf("Class & Group", classGroupLabel, matchedCard?.section ?: "Section A"),
+                        listOf("Exam Dates", examDates, "10:00 AM Reporting"),
+                        listOf("Exam Center", center, seatRoom),
+                        listOf("Hall Rule", "Admit Card + School ID", "Electronic devices prohibited")
+                    ),
+                    footerNoteEn = "Arrive at the examination hall 15 minutes before the scheduled start time.",
+                    footerNoteBn = "পরীক্ষা শুরুর অন্তত ১৫ মিনিট পূর্বে পরীক্ষার হলে উপস্থিত থাকুন।"
+                )
+            }
+
+            PortalCategory.EXAM_ROUTINE -> {
+                val examTitle = subCategory ?: "1st Term"
+                val classRoutines = state.examRoutines.filter { it.className.equals(className, ignoreCase = true) }
+                val rows = if (classRoutines.isNotEmpty() && groupName == null) {
+                    classRoutines.map { listOf(it.dateEn, it.subjectEn, it.timeEn, it.roomEn) }
+                } else {
+                    groupSubjectsFor(className, groupName).mapIndexed { idx, subj ->
+                        val dayNum = 5 + idx * 2
+                        val dayStr = String.format("%02d Dec 2026", dayNum)
+                        listOf(dayStr, subj, "10:00 AM - 12:30 PM", "Room ${201 + idx}")
+                    }
+                }
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = examTitle,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = studentNameBn,
+                    studentNameEn = studentNameEn,
+                    studentId = studentId,
+                    titleEn = "$examTitle Exam Routine",
+                    titleBn = "$examTitle পরীক্ষার রুটিন",
+                    subtitleEn = "$classGroupLabel • Roll: $roll • $examTitle Schedule",
+                    subtitleBn = "$classGroupLabel • রোল: $roll • $examTitle সময়সূচি",
+                    statusBadgeEn = "$examTitle • Published",
+                    statusBadgeBn = "$examTitle • প্রকাশিত",
+                    metrics = listOf(
+                        PortalPreviewMetric("Exam Type", "পরীক্ষার ধরন", examTitle),
+                        PortalPreviewMetric("Total Papers", "মোট বিষয়", rows.size.toString()),
+                        PortalPreviewMetric("Start Time", "শুরুর সময়", "10:00 AM")
+                    ),
+                    tableHeadersEn = listOf("Date", "Subject", "Time", "Room"),
+                    tableHeadersBn = listOf("তারিখ", "বিষয়", "সময়", "কক্ষ"),
+                    tableRows = rows,
+                    footerNoteEn = "Bring Admit Card, pen, and geometry box. Non-programmable calculator only.",
+                    footerNoteBn = "প্রবেশপত্র, কলম ও জ্যামিতি বক্স সাথে আনতে হবে।"
+                )
+            }
+
+            PortalCategory.SYLLABUS -> {
+                val realSyllabi = state.syllabi.filter { it.className.equals(className, ignoreCase = true) }
+                val rows = if (realSyllabi.isNotEmpty() && groupName == null) {
+                    realSyllabi.map { listOf(it.subjectEn, it.term, it.chaptersEn) }
+                } else {
+                    groupSubjectsFor(className, groupName).mapIndexed { idx, subj ->
+                        listOf(subj, "2026 Full Plan", "Chapters 1–${4 + (idx % 4)} • Core Exercises & Practical")
+                    }
+                }
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = null,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = studentNameBn,
+                    studentNameEn = studentNameEn,
+                    studentId = studentId,
+                    titleEn = "Academic Syllabus Outline",
+                    titleBn = "পাঠ্যসূচি ও সিলেবাস",
+                    subtitleEn = "$classGroupLabel • Roll: $roll • Academic Year 2026",
+                    subtitleBn = "$classGroupLabel • রোল: $roll • শিক্ষাবর্ষ ২০২৬",
+                    statusBadgeEn = "Updated 2026",
+                    statusBadgeBn = "হালনাগাদ ২০২৬",
+                    metrics = listOf(
+                        PortalPreviewMetric("Class", "শ্রেণি", className),
+                        PortalPreviewMetric("Group", "বিভাগ", groupName ?: "General"),
+                        PortalPreviewMetric("Subjects", "বিষয়সমূহ", rows.size.toString())
+                    ),
+                    tableHeadersEn = listOf("Subject", "Term", "Chapters & Scope"),
+                    tableHeadersBn = listOf("বিষয়", "টার্ম", "অধ্যায় ও বিবরণ"),
+                    tableRows = rows,
+                    footerNoteEn = "Follow textbook board exercises alongside teacher class notes.",
+                    footerNoteBn = "পাঠ্যবইয়ের অনুশীলনীর পাশাপাশি শ্রেণি নোট অনুসরণ করুন।"
+                )
+            }
+
+            PortalCategory.ATTENDANCE -> {
+                val totalDays = 180
+                val absentDays = 3 + (seed % 8)
+                val leaveDays = 1 + (seed % 3)
+                val presentDays = totalDays - absentDays - leaveDays
+                val pct = String.format("%.1f%%", (presentDays * 100.0) / totalDays)
+                val standingEn = if (presentDays >= 165) "Regular • Good Standing" else "Needs Improvement"
+                val standingBn = if (presentDays >= 165) "নিয়মিত • সন্তোষজনক" else "উপস্থিতি বাড়ানো প্রয়োজন"
+                val monthlyRows = listOf(
+                    listOf("July 2026", "24", "${22 + (seed % 2)}", "${2 - (seed % 2)}", "${91 + (seed % 6)}%"),
+                    listOf("August 2026", "23", "22", "1", "95.7%"),
+                    listOf("September 2026", "25", "${23 + (seed % 2)}", "${2 - (seed % 2)}", "${92 + (seed % 5)}%"),
+                    listOf("October 2026", "24", "23", "1", "95.8%"),
+                    listOf("November 2026", "22", "21", "1", "95.5%")
+                )
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = null,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = studentNameBn,
+                    studentNameEn = studentNameEn,
+                    studentId = studentId,
+                    titleEn = "Attendance Summary & Record",
+                    titleBn = "উপস্থিতি সারাংশ ও রেকর্ড",
+                    subtitleEn = "$classGroupLabel • Roll: $roll • Term 2026",
+                    subtitleBn = "$classGroupLabel • রোল: $roll • শিক্ষাবর্ষ ২০২৬",
+                    statusBadgeEn = standingEn,
+                    statusBadgeBn = standingBn,
+                    metrics = listOf(
+                        PortalPreviewMetric("Total Days", "মোট কার্যদিবস", "$totalDays"),
+                        PortalPreviewMetric("Present", "উপস্থিত", "$presentDays"),
+                        PortalPreviewMetric("Absent / Leave", "অনুপস্থিত/ছুটি", "$absentDays / $leaveDays"),
+                        PortalPreviewMetric("Attendance Rate", "উপস্থিতির হার", pct)
+                    ),
+                    tableHeadersEn = listOf("Month", "Working", "Present", "Absent", "Rate"),
+                    tableHeadersBn = listOf("মাস", "কার্যদিবস", "উপস্থিত", "অনুপস্থিত", "হার"),
+                    tableRows = monthlyRows,
+                    footerNoteEn = "Minimum 75% attendance is required to sit for the Final Examination.",
+                    footerNoteBn = "বার্ষিক পরীক্ষায় অংশগ্রহণের জন্য ন্যূনতম ৭৫% উপস্থিতি বাধ্যতামূলক।"
+                )
+            }
+
+            PortalCategory.RESULT -> {
+                val examTerm = subCategory ?: "1st Term"
+                val matchedResult = state.studentResults.find {
+                    it.roll.equals(roll, ignoreCase = true) && it.className.equals(className, ignoreCase = true)
+                }
+                if (matchedResult != null && groupName == null) {
+                    val rows = matchedResult.subjectMarks.map {
+                        listOf(it.subjectEn, "${it.obtainedMarks}/${it.fullMarks}", it.grade, String.format("%.2f", it.gpa))
+                    }
+                    PortalPreviewRecord(
+                        category = category,
+                        subCategory = examTerm,
+                        className = className,
+                        groupName = groupName,
+                        rollNumber = roll,
+                        studentNameBn = matchedResult.studentNameBn,
+                        studentNameEn = matchedResult.studentNameEn,
+                        studentId = matchedResult.studentId,
+                        titleEn = "$examTerm Academic Result",
+                        titleBn = "$examTerm একাডেমিক ফলাফল",
+                        subtitleEn = "$classGroupLabel • Roll: $roll • ${matchedResult.examName}",
+                        subtitleBn = "$classGroupLabel • রোল: $roll • ${matchedResult.examName}",
+                        statusBadgeEn = "Passed • GPA ${matchedResult.gpa} (${matchedResult.grade})",
+                        statusBadgeBn = "উত্তীর্ণ • জিপিএ ${matchedResult.gpa} (${matchedResult.grade})",
+                        metrics = listOf(
+                            PortalPreviewMetric("Total Marks", "মোট নম্বর", "${matchedResult.totalMarks}/${matchedResult.totalFullMarks}"),
+                            PortalPreviewMetric("GPA", "জিপিএ", matchedResult.gpa),
+                            PortalPreviewMetric("Grade / Pos", "গ্রেড / স্থান", "${matchedResult.grade} (${matchedResult.position})")
+                        ),
+                        tableHeadersEn = listOf("Subject", "Marks", "Grade", "GPA"),
+                        tableHeadersBn = listOf("বিষয়", "নম্বর", "গ্রেড", "জিপিএ"),
+                        tableRows = rows,
+                        footerNoteEn = matchedResult.remarksEn,
+                        footerNoteBn = matchedResult.remarksBn
+                    )
+                } else {
+                    val subjects = groupSubjectsFor(className, groupName)
+                    val rows = subjects.mapIndexed { idx, subj ->
+                        val mark = 74 + ((seed + idx * 5) % 23)
+                        val (grade, gp) = when {
+                            mark >= 80 -> "A+" to "5.00"
+                            mark >= 70 -> "A" to "4.00"
+                            mark >= 60 -> "A-" to "3.50"
+                            else -> "B" to "3.00"
+                        }
+                        listOf(subj, "$mark / 100", grade, gp)
+                    }
+                    val totalGot = subjects.indices.sumOf { idx -> 74 + ((seed + idx * 5) % 23) }
+                    val totalMax = subjects.size * 100
+                    val avgGpa = String.format("%.2f", rows.map { it[3].toDouble() }.average())
+                    val overallGrade = if (avgGpa.toDouble() >= 4.90) "A+" else if (avgGpa.toDouble() >= 4.0) "A" else "A-"
+                    PortalPreviewRecord(
+                        category = category,
+                        subCategory = examTerm,
+                        className = className,
+                        groupName = groupName,
+                        rollNumber = roll,
+                        studentNameBn = studentNameBn,
+                        studentNameEn = studentNameEn,
+                        studentId = studentId,
+                        titleEn = "$examTerm Result Marksheet",
+                        titleBn = "$examTerm ফলাফল ও নম্বরপত্র",
+                        subtitleEn = "$classGroupLabel • Roll: $roll • $examTerm Examination",
+                        subtitleBn = "$classGroupLabel • রোল: $roll • $examTerm পরীক্ষা",
+                        statusBadgeEn = "Passed • GPA $avgGpa ($overallGrade)",
+                        statusBadgeBn = "উত্তীর্ণ • জিপিএ $avgGpa ($overallGrade)",
+                        metrics = listOf(
+                            PortalPreviewMetric("Total Marks", "মোট নম্বর", "$totalGot / $totalMax"),
+                            PortalPreviewMetric("GPA", "জিপিএ", avgGpa),
+                            PortalPreviewMetric("Grade", "গ্রেড", overallGrade)
+                        ),
+                        tableHeadersEn = listOf("Subject", "Marks", "Grade", "GPA"),
+                        tableHeadersBn = listOf("বিষয়", "নম্বর", "গ্রেড", "জিপিএ"),
+                        tableRows = rows,
+                        footerNoteEn = "Published by Examination Control Board, Mogolbasa Kindergarten & Garden School.",
+                        footerNoteBn = "পরীক্ষা নিয়ন্ত্রণ বোর্ড, মোগলবাসা কিন্ডারগার্টেন গার্ডেন স্কুল কর্তৃক প্রকাশিত।"
+                    )
+                }
+            }
+
+            PortalCategory.BLOOD_DONATE -> {
+                val bloodGroup = dirStudent?.bloodGroup ?: BLOOD_GROUPS[seed % BLOOD_GROUPS.size]
+                val donorRows = state.bloodDonors.take(4).map {
+                    listOf(it.nameEn, it.bloodGroup, it.areaEn, if (it.available) "Available" else "Busy")
+                }
+                PortalPreviewRecord(
+                    category = category,
+                    subCategory = null,
+                    className = className,
+                    groupName = groupName,
+                    rollNumber = roll,
+                    studentNameBn = studentNameBn,
+                    studentNameEn = studentNameEn,
+                    studentId = studentId,
+                    titleEn = "Campus Blood Donation Record",
+                    titleBn = "ক্যাম্পাস রক্তদান ও ডোনার তথ্য",
+                    subtitleEn = "$classGroupLabel • Roll: $roll • Medical Blood Bank",
+                    subtitleBn = "$classGroupLabel • রোল: $roll • মেডিক্যাল ব্লাড ব্যাংক",
+                    statusBadgeEn = "Blood Group: $bloodGroup",
+                    statusBadgeBn = "রক্তের গ্রুপ: $bloodGroup",
+                    metrics = listOf(
+                        PortalPreviewMetric("Blood Group", "রক্তের গ্রুপ", bloodGroup),
+                        PortalPreviewMetric("Active Donors", "সক্রিয় ডোনার", "${state.bloodDonors.count { it.available }}"),
+                        PortalPreviewMetric("Helpline", "হেল্পলাইন", "+880 1711-002233")
+                    ),
+                    tableHeadersEn = listOf("Donor Name", "Group", "Area", "Status"),
+                    tableHeadersBn = listOf("রক্তদাতার নাম", "গ্রুপ", "এলাকা", "অবস্থা"),
+                    tableRows = donorRows,
+                    footerNoteEn = "Guardian consent and medical screening are mandatory for campus blood donation.",
+                    footerNoteBn = "অভিভাবকের সম্মতি ও স্বাস্থ্য পরীক্ষা ব্যতীত রক্তদান অনুমোদিত নয়।"
+                )
+            }
+        }
+    }
+
+    private fun groupSubjectsFor(className: String, groupName: String?): List<String> = when {
+        className == "Class 9" && groupName == "Science" ->
+            listOf("Bangla", "English", "General Math", "Physics", "Chemistry", "Biology", "Higher Math")
+        className == "Class 9" && groupName == "Humanities" ->
+            listOf("Bangla", "English", "General Math", "History & Civilization", "Civics", "Geography", "Economics")
+        className == "Class 9" && groupName == "Commerce" ->
+            listOf("Bangla", "English", "General Math", "Accounting", "Finance & Banking", "Business Ent.", "General Science")
+        className in listOf("Play", "KG") ->
+            listOf("Bangla Rhymes & Letters", "English Phonics", "Basic Numbers", "Drawing & Craft")
+        className in listOf("Class 1", "Class 2", "Class 3", "Class 4", "Class 5") ->
+            listOf("Bangla", "English", "Mathematics", "Elementary Science", "Religion & Ethics")
+        else ->
+            listOf("Bangla", "English", "Mathematics", "General Science", "Bangladesh & Global Studies", "ICT")
+    }
+
+    fun payFee(feeId: String): Result<Unit> {
+        val res = repository.payFee(_uiState.value.currentUser?.uid, feeId)
+        return res.map { updated ->
+            _uiState.update { it.copy(feeRecords = updated) }
+        }
+    }
+
+    fun toggleClubMembership(clubId: String): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can update club membership"))
+        }
         _uiState.update { state ->
             state.copy(
                 clubs = state.clubs.map { club ->
@@ -360,29 +1618,129 @@ class PortalViewModel : ViewModel() {
                 }
             )
         }
+        return Result.success(Unit)
     }
 
-    fun registerBloodDonor(name: String, bloodGroup: String, phone: String, area: String) {
-        if (name.isBlank() || phone.isBlank()) return
+    fun toggleBloodDonorConsent(consented: Boolean): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can modify blood donor registry"))
+        }
+        _uiState.update { state ->
+            state.copy(studentProfile = state.studentProfile.copy(isBloodDonorConsented = consented))
+        }
+        val profile = _uiState.value.studentProfile
+        if (consented && profile.emergencyPhone.isNotBlank()) {
+            registerBloodDonor(
+                name = profile.nameBn,
+                bloodGroup = profile.bloodGroup,
+                phone = profile.emergencyPhone,
+                area = "মোগলবাসা ক্যাম্পাস"
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    fun registerBloodDonor(name: String, bloodGroup: String, phone: String, area: String): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can add blood donors"))
+        }
+        if (name.isBlank() || phone.isBlank()) {
+            return Result.failure(IllegalArgumentException("Name and phone are required"))
+        }
         val newDonor = BloodDonorItem(
             id = "donor_${System.currentTimeMillis()}",
             nameBn = name.trim(),
             nameEn = name.trim(),
-            bloodGroup = bloodGroup,
+            bloodGroup = bloodGroup.takeIf { it in BLOOD_GROUPS } ?: "A+",
             roleBn = "নিবন্ধিত স্বেচ্ছাসেবী",
             roleEn = "Registered Volunteer",
             areaBn = area.ifBlank { "মোগলবাসা ক্যাম্পাস" },
             areaEn = area.ifBlank { "Mogolbasa Campus" },
             phone = phone.trim(),
-            available = true
+            available = true,
+            consented = true,
+            verified = false
         )
         _uiState.update { state ->
             state.copy(bloodDonors = listOf(newDonor) + state.bloodDonors)
         }
+        if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+            viewModelScope.launch { cloudSync.upsertBloodDonor(newDonor) }
+        }
+        return Result.success(Unit)
     }
 
-    fun addNotice(titleBn: String, bodyBn: String, categoryBn: String, isUrgent: Boolean) {
-        if (titleBn.isBlank()) return
+    fun postBloodRequest(
+        patientName: String,
+        bloodGroup: String,
+        unitsNeeded: String,
+        hospitalOrArea: String,
+        contactPhone: String,
+        urgency: String
+    ): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can post blood requests"))
+        }
+        if (patientName.isBlank() || contactPhone.isBlank()) {
+            return Result.failure(IllegalArgumentException("Patient name and phone are required"))
+        }
+        val req = BloodRequestItem(
+            id = "breq_${System.currentTimeMillis()}",
+            patientName = patientName.trim(),
+            bloodGroup = bloodGroup.takeIf { it in BLOOD_GROUPS } ?: "A+",
+            unitsNeeded = unitsNeeded.ifBlank { "1 Bag" },
+            area = hospitalOrArea.ifBlank { "Mogolbasa / Kurigram" },
+            contactPhone = contactPhone.trim(),
+            urgency = urgency.ifBlank { "Urgent" },
+            createdAt = "Just now",
+            status = "OPEN"
+        )
+        _uiState.update { state ->
+            state.copy(bloodRequests = listOf(req) + state.bloodRequests)
+        }
+        if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+            viewModelScope.launch { cloudSync.addBloodRequest(req) }
+        }
+        return Result.success(Unit)
+    }
+
+    fun submitAdmissionApplication(
+        studentName: String,
+        applyingClass: String,
+        groupName: String?,
+        guardianName: String,
+        phone: String
+    ): Result<String> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can record admission applications"))
+        }
+        val ref = "ADM-2026-${(1000..9999).random()}"
+        val uid = activeGoogleUid?.takeIf { it.isNotBlank() }
+        val sync = cloudSync
+        if (uid != null && sync != null) {
+            viewModelScope.launch {
+                val clsLabel = if (applyingClass == "Class 9" && !groupName.isNullOrBlank()) {
+                    "$applyingClass ($groupName)"
+                } else applyingClass
+                sync.addSavedRecord(
+                    userId = uid,
+                    title = "Admission $ref: ${studentName.trim()}",
+                    category = "ADMISSION",
+                    details = "Class: $clsLabel • Guardian: ${guardianName.trim()} • Phone: ${phone.trim()}",
+                    className = applyingClass
+                )
+            }
+        }
+        return Result.success(ref)
+    }
+
+    fun addNotice(titleBn: String, bodyBn: String, categoryBn: String, isUrgent: Boolean): Result<Unit> {
+        if (!_uiState.value.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Staff or Admin access required to publish notices"))
+        }
+        if (titleBn.isBlank()) {
+            return Result.failure(IllegalArgumentException("Notice title is required"))
+        }
         val newNotice = NoticeItem(
             id = "notice_${System.currentTimeMillis()}",
             titleBn = titleBn.trim(),
@@ -410,111 +1768,62 @@ class PortalViewModel : ViewModel() {
                 ) + state.notifications
             )
         }
+        if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+            viewModelScope.launch { cloudSync.upsertNotice(newNotice) }
+        }
+        return Result.success(Unit)
     }
 
-    fun submitInquiry(senderName: String, message: String) {
+    fun deleteNotice(noticeId: String): Result<Unit> {
+        if (!_uiState.value.isStaffOrAdmin) {
+            return Result.failure(SecurityException("Staff or Admin access required to delete notices"))
+        }
+        _uiState.update { state ->
+            state.copy(notices = state.notices.filterNot { it.id == noticeId })
+        }
+        if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
+            viewModelScope.launch { cloudSync.deleteNotice(noticeId) }
+        }
+        return Result.success(Unit)
+    }
+
+    fun submitInquiry(senderName: String, message: String): Result<Unit> {
+        if (!_uiState.value.canEditWebsiteAndFinancials) {
+            return Result.failure(SecurityException("Only Master Admin or Director can submit portal inquiries"))
+        }
         _uiState.update {
             it.copy(
                 lastSubmittedMessage = senderName,
                 activeModal = ActiveModal.NONE
             )
         }
+        val uid = activeGoogleUid?.takeIf { it.isNotBlank() }
+        val sync = cloudSync
+        if (uid != null && sync != null && senderName.isNotBlank() && message.isNotBlank()) {
+            viewModelScope.launch {
+                sync.addSavedRecord(
+                    userId = uid,
+                    title = "Inquiry: ${senderName.trim()}",
+                    category = "FEEDBACK",
+                    details = message.trim()
+                )
+            }
+        }
+        return Result.success(Unit)
     }
 }
 
 private fun defaultNotifications() = listOf(
-    NotificationEntry(
-        id = "n1",
-        titleBn = "২০২৬ শিক্ষাবর্ষের বার্ষিক পরীক্ষার রুটিন প্রকাশিত হয়েছে",
-        titleEn = "Annual Examination 2026 routine has been published",
-        timeBn = "১০ মিনিট আগে",
-        timeEn = "10 mins ago",
-        isUnread = true
-    ),
-    NotificationEntry(
-        id = "n2",
-        titleBn = "নতুন ভর্তি আবেদন (১ম - ৯ম শ্রেণি) চলমান রয়েছে",
-        titleEn = "New Admission applications (Class 1–9) are open",
-        timeBn = "১ ঘণ্টা আগে",
-        timeEn = "1 hour ago",
-        isUnread = true
-    ),
-    NotificationEntry(
-        id = "n3",
-        titleBn = "আগামী বৃহস্পতিবার বিজ্ঞান ও রোবটিক্স মেলা অনুষ্ঠিত হবে",
-        titleEn = "Science & Robotics Fair will be held next Thursday",
-        timeBn = "গতকাল",
-        timeEn = "Yesterday",
-        isUnread = true
-    )
+    NotificationEntry("n1", "২০২৬ শিক্ষাবর্ষের বার্ষিক পরীক্ষার রুটিন ও প্রবেশপত্র প্রকাশিত হয়েছে", "Annual Exam 2026 routine & admit cards published", "১০ মিনিট আগে", "10 mins ago", true),
+    NotificationEntry("n2", "নতুন ভর্তি আবেদন (Play – ৯ম শ্রেণি) চলমান রয়েছে", "New Admission applications (Play – Class 9) are open", "১ ঘণ্টা আগে", "1 hour ago", true),
+    NotificationEntry("n3", "বার্ষিক ফলাফল ২০২৬ পোর্টালে লাইভ হয়েছে", "Annual Exam Results 2026 are live on portal", "গতকাল", "Yesterday", true)
 )
 
 private fun defaultNotices() = listOf(
-    NoticeItem(
-        id = "not1",
-        titleBn = "বার্ষিক পরীক্ষা ২০২৬-এর চূড়ান্ত সময়সূচি প্রকাশ",
-        titleEn = "Final Schedule for Annual Examination 2026",
-        bodyBn = "আগামী ১ ডিসেম্বর থেকে ১ম–১০ম শ্রেণির বার্ষিক পরীক্ষা শুরু হবে। সকল শিক্ষার্থীকে প্রবেশপত্র ও আইডি কার্ড সঙ্গে আনার জন্য নির্দেশ দেওয়া হলো।",
-        bodyEn = "Annual exams for Classes 1–10 begin December 1. All students must carry their admit card and school ID.",
-        dateBn = "২৭ নভেম্বর, ২০২৬",
-        dateEn = "27 Nov, 2026",
-        categoryBn = "পরীক্ষা",
-        categoryEn = "Exam",
-        isUrgent = true
-    ),
-    NoticeItem(
-        id = "not2",
-        titleBn = "নতুন শিক্ষাবর্ষে ভর্তি আবেদন সংক্রান্ত জরুরি বিজ্ঞপ্তি",
-        titleEn = "Urgent Admission Notice for Upcoming Academic Year",
-        bodyBn = "প্লে/নার্সারি থেকে ৯ম শ্রেণি পর্যন্ত অনলাইন ও অফলাইন ভর্তি ফরম বিতরণ শুরু হয়েছে।",
-        bodyEn = "Online and campus admission forms from Nursery to Class 9 are now open.",
-        dateBn = "২৪ নভেম্বর, ২০২৬",
-        dateEn = "24 Nov, 2026",
-        categoryBn = "ভর্তি",
-        categoryEn = "Admission",
-        isUrgent = false
-    ),
-    NoticeItem(
-        id = "not3",
-        titleBn = "বিজ্ঞান ও প্রযুক্তি ক্লাবের আন্তঃশ্রেণি কুইজ প্রতিযোগিতা",
-        titleEn = "Inter-Class Science & Tech Club Quiz Competition",
-        bodyBn = "আগ্রহী শিক্ষার্থীদের আগামী বুধবারের মধ্যে শ্রেণি শিক্ষকের নিকট নাম নিবন্ধন করতে অনুরোধ করা যাচ্ছে।",
-        bodyEn = "Interested students are requested to register with their class teacher by Wednesday.",
-        dateBn = "২০ নভেম্বর, ২০২৬",
-        dateEn = "20 Nov, 2026",
-        categoryBn = "সহশিক্ষা",
-        categoryEn = "Events",
-        isUrgent = false
-    ),
-    NoticeItem(
-        id = "not4",
-        titleBn = "শীতকালীন পোশাক ও সময়সূচি পরিবর্তন প্রসঙ্গে",
-        titleEn = "Winter Uniform & School Timing Guidelines",
-        bodyBn = "আগামী সপ্তাহ থেকে প্রাত্যহিক সমাবেশ সকাল ৯:০০ টায় অনুষ্ঠিত হবে এবং শীতকালীন নেভি-ব্লু সোয়েটার বাধ্যতামূলক।",
-        bodyEn = "Morning assembly begins at 9:00 AM starting next week; navy-blue school sweaters are mandatory.",
-        dateBn = "১৫ নভেম্বর, ২০২৬",
-        dateEn = "15 Nov, 2026",
-        categoryBn = "প্রশাসন",
-        categoryEn = "Admin",
-        isUrgent = false
-    )
-)
-
-private fun defaultTeachers() = listOf(
-    TeacherItem("t1", "মো: আলম মিয়া", "Md. Alam Mia", "বাংলা ও প্রশাসন", "Bangla & Admin", "M.A, B.Ed", "প্রশাসন", "Admin", "+880 1711-112233"),
-    TeacherItem("t2", "ফারহানা আক্তার", "Farhana Akter", "ইংরেজি সাহিত্য", "English Literature", "M.A in English", "ভাষা", "Language", "+880 1712-334455"),
-    TeacherItem("t3", "মো: রফিকুল ইসলাম", "Md. Rafiqul Islam", "উচ্চতর গণিত", "Higher Mathematics", "M.Sc in Math", "বিজ্ঞান", "Science", "+880 1713-556677"),
-    TeacherItem("t4", "সাবরিনা সুলতানা", "Sabrina Sultana", "পদার্থ ও রসায়ন", "Physics & Chemistry", "M.Sc in Physics", "বিজ্ঞান", "Science", "+880 1714-778899"),
-    TeacherItem("t5", "তানভীর আহমেদ", "Tanvir Ahmed", "তথ্য ও যোগাযোগ প্রযুক্তি", "ICT & Coding", "B.Sc in CSE", "প্রযুক্তি", "Tech", "+880 1715-990011"),
-    TeacherItem("t6", "নাজমুন নাহার", "Najmun Nahar", "প্রাথমিক ও কিন্ডারগার্টেন", "Primary & Kindergarten", "B.Ed, M.S.S", "প্রাথমিক", "Primary", "+880 1716-223344")
-)
-
-private fun defaultStudents() = listOf(
-    StudentDirectoryItem("s1", "তাহমিদুর রহমান", "Tahmidur Rahman", "১০ম শ্রেণি", "Class 10", "104", "A+", "5.00"),
-    StudentDirectoryItem("s2", "নুসরাত জাহান মিম", "Nusrat Jahan Mim", "১০ম শ্রেণি", "Class 10", "101", "O+", "5.00"),
-    StudentDirectoryItem("s3", "সাদমান সাকিব", "Sadman Sakib", "৯ম শ্রেণি", "Class 9", "205", "B+", "4.92"),
-    StudentDirectoryItem("s4", "আরিফা তাসনিম", "Arifa Tasnim", "৮ম শ্রেণি", "Class 8", "302", "AB+", "4.95"),
-    StudentDirectoryItem("s5", "রাইয়ান করিম", "Raiyan Karim", "৭ম শ্রেণি", "Class 7", "408", "O-", "4.88")
+    NoticeItem("not1", "বার্ষিক পরীক্ষা ২০২৬-এর চূড়ান্ত সময়সূচি ও প্রবেশপত্র প্রকাশ", "Final Schedule & Admit Cards for Annual Exam 2026", "আগামী ১ ডিসেম্বর থেকে Play–১০ম শ্রেণির বার্ষিক পরীক্ষা শুরু হবে। সকল শিক্ষার্থীকে প্রবেশপত্র ও আইডি কার্ড ডাউনলোড/প্রিন্ট করে সঙ্গে আনার নির্দেশ দেওয়া হলো।", "Annual exams for Play–Class 10 begin December 1. Students must download/print their Admit Card.", "২৭ নভেম্বর, ২০২৬", "27 Nov, 2026", "পরীক্ষা", "Exam", true),
+    NoticeItem("not2", "নতুন শিক্ষাবর্ষে ভর্তি আবেদন সংক্রান্ত জরুরি বিজ্ঞপ্তি", "Urgent Admission Notice for Upcoming Academic Year", "প্লে/নার্সারি থেকে ৯ম শ্রেণি পর্যন্ত অনলাইন ও অফলাইন ভর্তি ফরম বিতরণ শুরু হয়েছে।", "Online and campus admission forms from Play to Class 9 are now open.", "২৪ নভেম্বর, ২০২৬", "24 Nov, 2026", "ভর্তি", "Admission", false),
+    NoticeItem("not3", "বিজ্ঞান ও প্রযুক্তি ক্লাবের আন্তঃশ্রেণি কুইজ প্রতিযোগিতা", "Inter-Class Science & Tech Club Quiz Competition", "আগ্রহী শিক্ষার্থীদের আগামী বুধবারের মধ্যে শ্রেণি শিক্ষকের নিকট নাম নিবন্ধন করতে অনুরোধ করা যাচ্ছে।", "Interested students are requested to register with their class teacher by Wednesday.", "২০ নভেম্বর, ২০২৬", "20 Nov, 2026", "সহশিক্ষা", "Events", false),
+    NoticeItem("not4", "শীতকালীন পোশাক ও সময়সূচি পরিবর্তন প্রসঙ্গে", "Winter Uniform & School Timing Guidelines", "আগামী সপ্তাহ থেকে প্রাত্যহিক সমাবেশ সকাল ৯:০০ টায় অনুষ্ঠিত হবে এবং শীতকালীন নেভি-ব্লু সোয়েটার বাধ্যতামূলক।", "Morning assembly begins at 9:00 AM starting next week; navy-blue school sweaters are mandatory.", "১৫ নভেম্বর, ২০২৬", "15 Nov, 2026", "প্রশাসন", "Admin", false)
 )
 
 private fun defaultBloodDonors() = listOf(
@@ -525,24 +1834,11 @@ private fun defaultBloodDonors() = listOf(
     BloodDonorItem("b5", "সুমাইয়া খানম", "Sumaiya Khanam", "O-", "অভিভাবক প্রতিনিধি", "Guardian Representative", "কুড়িগ্রাম সদর", "Kurigram Sadar", "+880 1911-332211", true)
 )
 
-private fun defaultExamRoutines() = listOf(
-    ExamRoutineItem("বাংলা ১ম পত্র", "Bangla 1st Paper", "০১ ডিসেম্বর, ২০২৬", "01 Dec, 2026", "সকাল ১০:০০ – দুপুর ১:০০", "10:00 AM – 1:00 PM", "ভবন-ক, কক্ষ ১০১", "Building A, Room 101"),
-    ExamRoutineItem("ইংরেজি ১ম পত্র", "English 1st Paper", "০৩ ডিসেম্বর, ২০২৬", "03 Dec, 2026", "সকাল ১০:০০ – দুপুর ১:০০", "10:00 AM – 1:00 PM", "ভবন-ক, কক্ষ ১০১", "Building A, Room 101"),
-    ExamRoutineItem("সাধারণ গণিত", "General Mathematics", "০৬ ডিসেম্বর, ২০২৬", "06 Dec, 2026", "সকাল ১০:০০ – দুপুর ১:০০", "10:00 AM – 1:00 PM", "ভবন-খ, কক্ষ ২০৩", "Building B, Room 203"),
-    ExamRoutineItem("বিজ্ঞান ও প্রযুক্তি", "Science & ICT", "০৯ ডিসেম্বর, ২০২৬", "09 Dec, 2026", "সকাল ১০:০০ – দুপুর ১২:৩০", "10:00 AM – 12:30 PM", "বিজ্ঞান ল্যাব হল", "Science Lab Hall")
-)
-
 private fun defaultAcademicEvents() = listOf(
     AcademicEventItem("বার্ষিক পরীক্ষা শুরু", "Annual Exam Begins", "০১ ডিসেম্বর", "01 December", "পরীক্ষা", "Exam"),
     AcademicEventItem("বিজয় দিবস উদযাপন ও সাংস্কৃতিক অনুষ্ঠান", "Victory Day Celebration & Cultural Fest", "১৬ ডিসেম্বর", "16 December", "জাতীয় দিবস", "National Day"),
     AcademicEventItem("বার্ষিক ফলাফল প্রকাশ ও পুরস্কার বিতরণ", "Annual Result & Prize Giving", "২৮ ডিসেম্বর", "28 December", "ফলাফল", "Result"),
     AcademicEventItem("নতুন শিক্ষাবর্ষ ও বই উৎসব", "New Academic Year & Book Festival", "০১ জানুয়ারি", "01 January", "উৎসব", "Festival")
-)
-
-private fun defaultFeeRecords() = listOf(
-    FeeRecordItem("f1", "নভেম্বর ২০২৬ মাসিক বেতন", "November 2026 Tuition Fee", "৳ ১,২০০", "১০ নভেম্বর", "10 Nov", true),
-    FeeRecordItem("f2", "বার্ষিক পরীক্ষা ফি ২০২৬", "Annual Exam Fee 2026", "৳ ৬৫০", "৩০ নভেম্বর", "30 Nov", false),
-    FeeRecordItem("f3", "বিজ্ঞান ও কম্পিউটার ল্যাব ফি", "Science & Computer Lab Fee", "৳ ৪০০", "০৫ ডিসেম্বর", "05 Dec", false)
 )
 
 private fun defaultLibraryBooks() = listOf(

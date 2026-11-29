@@ -3,6 +3,26 @@ package com.example.model
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 
+val ALL_SCHOOL_CLASSES: List<String> = listOf(
+    "Play", "KG",
+    "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+    "Class 6", "Class 7", "Class 8", "Class 9", "Class 10"
+)
+
+val ADMISSION_ELIGIBLE_CLASSES: List<String> = listOf(
+    "Play", "KG",
+    "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+    "Class 6", "Class 7", "Class 8", "Class 9"
+)
+
+val BLOOD_GROUPS: List<String> = listOf(
+    "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"
+)
+
+val ALL_SCHOOL_SECTIONS: List<String> = listOf(
+    "Section A", "Section B", "Science", "Humanities", "Business Studies", "General"
+)
+
 enum class Language {
     BN, EN
 }
@@ -28,6 +48,8 @@ enum class ServiceAction {
     RESULT_SEARCH,
     ACADEMIC_CALENDAR,
     EXAM_ROUTINE,
+    SYLLABUS,
+    ADMIT_CARD,
     E_LIBRARY,
     FEES_PAYMENT,
     CLUBS,
@@ -37,6 +59,11 @@ enum class ServiceAction {
 
 enum class ActiveModal {
     NONE,
+    LOGIN,
+    ACCOUNT_PANEL,
+    SECURITY_REQUESTS,
+    USER_MANAGEMENT,
+    AUDIT_LOG,
     SEARCH,
     NOTIFICATIONS,
     CONTROL_PANEL,
@@ -52,6 +79,8 @@ enum class ActiveModal {
     RESULT_SEARCH,
     ACADEMIC_CALENDAR,
     EXAM_ROUTINE,
+    SYLLABUS,
+    ADMIT_CARD,
     E_LIBRARY,
     FEES_PAYMENT,
     CLUBS,
@@ -60,12 +89,99 @@ enum class ActiveModal {
     INQUIRY_FORM
 }
 
-data class BilingualText(
-    val bn: String,
-    val en: String
+enum class UserRole(
+    val labelBn: String,
+    val labelEn: String,
+    val tierLabelBn: String,
+    val tierLabelEn: String
 ) {
-    fun get(language: Language): String = if (language == Language.BN) bn else en
+    MASTER_ADMIN(
+        labelBn = "মাস্টার অ্যাডমিন",
+        labelEn = "Master Admin",
+        tierLabelBn = "Master Admin (Super Control)",
+        tierLabelEn = "Master Admin (Super Control)"
+    ),
+    DIRECTOR(
+        labelBn = "পরিচালক / প্রধান শিক্ষক",
+        labelEn = "Director / Head Teacher",
+        tierLabelBn = "Admin Panel 1 • পরিচালক / প্রধান শিক্ষক",
+        tierLabelEn = "Admin Panel 1 • Director / Head Teacher"
+    ),
+    TEACHER(
+        labelBn = "শিক্ষক",
+        labelEn = "Teacher",
+        tierLabelBn = "Admin Panel 2 • শিক্ষক পোর্টাল",
+        tierLabelEn = "Admin Panel 2 • Teacher Portal"
+    ),
+    STUDENT(
+        labelBn = "শিক্ষার্থী",
+        labelEn = "Student",
+        tierLabelBn = "শিক্ষার্থী পোর্টাল (Read-Only)",
+        tierLabelEn = "Student Portal (Read-Only)"
+    )
 }
+
+data class TeacherPermissions(
+    val canManageRoutine: Boolean = true,
+    val canManageSyllabus: Boolean = true,
+    val canManageResult: Boolean = true,
+    val canManageAdmitCard: Boolean = true
+)
+
+data class UserAccount(
+    val uid: String,
+    val userId: String,
+    val displayNameBn: String,
+    val displayNameEn: String,
+    val role: UserRole,
+    val saltHex: String,
+    val passwordHashHex: String,
+    val isLocked: Boolean = false,
+    val studentId: String? = null,
+    val className: String? = null,
+    val section: String? = null,
+    val roll: String? = null,
+    val email: String = "",
+    val phone: String = "",
+    val teacherPermissions: TeacherPermissions = TeacherPermissions()
+)
+
+enum class SecurityRequestType(val labelBn: String, val labelEn: String) {
+    PASSWORD_RESET("পাসওয়ার্ড রিসেট", "Password Reset"),
+    USER_ID_CHANGE("ইউজার আইডি পরিবর্তন", "User ID Change")
+}
+
+enum class SecurityRequestStatus(val labelBn: String, val labelEn: String) {
+    PENDING("অপেক্ষমাণ (Pending)", "Pending"),
+    APPROVED("অনুমোদিত (Approved)", "Approved"),
+    REJECTED("প্রত্যাখ্যাত (Rejected)", "Rejected")
+}
+
+data class SecurityRequest(
+    val id: String,
+    val requesterUid: String,
+    val requesterUserId: String,
+    val requesterNameBn: String,
+    val requesterNameEn: String,
+    val requesterRole: UserRole,
+    val requestType: SecurityRequestType,
+    val requestedNewUserId: String? = null,
+    val requestedNewSaltHex: String? = null,
+    val requestedNewPasswordHashHex: String? = null,
+    val reason: String,
+    val createdAt: String,
+    val status: SecurityRequestStatus = SecurityRequestStatus.PENDING,
+    val reviewedBy: String? = null
+)
+
+data class AuditLogEntry(
+    val id: String,
+    val actorUserId: String,
+    val actorRole: String,
+    val action: String,
+    val target: String,
+    val timestamp: String
+)
 
 data class HeroBannerInfo(
     val statusBadgeBn: String = "স্বীকৃতিপ্রাপ্ত শিক্ষা প্রতিষ্ঠান (১ম-১০ম শ্রেণি) • ১০০% পাশের হার",
@@ -90,16 +206,21 @@ data class StudentProfileInfo(
     val nameEn: String = "Tahmidur Rahman",
     val classBn: String = "১০ম শ্রেণি (মাধ্যমিক শাখা)",
     val classEn: String = "Class 10 (Secondary Wing)",
+    val className: String = "Class 10",
     val roll: String = "104",
     val sectionBn: String = "ক শাখা (বিজ্ঞান)",
     val sectionEn: String = "Section A (Science)",
     val studentId: String = "MKGS-2026-104",
+    val session: String = "2026",
+    val email: String = "",
     val bloodGroup: String = "A+",
     val guardianNameBn: String = "মো: আশরাফুর রহমান",
     val guardianNameEn: String = "Md. Ashrafur Rahman",
     val emergencyPhone: String = "+880 1712-448890",
     val attendancePercent: String = "96%",
-    val gpa: String = "5.00"
+    val gpa: String = "5.00",
+    val photoUri: String? = null,
+    val isBloodDonorConsented: Boolean = false
 )
 
 data class PrincipalInfo(
@@ -115,15 +236,17 @@ data class PrincipalInfo(
 )
 
 data class DeveloperInfo(
-    val nameBn: String = "মোগলবাসা ডিজিটাল ল্যাব ও মিজানুর রহমান",
-    val nameEn: String = "Mogolbasa Digital Lab & Mijanur Rahman",
-    val roleBn: String = "লিড অ্যান্ড্রয়েড ও পোর্টাল আর্কিটেক্ট",
-    val roleEn: String = "Lead Android & Portal Architect",
-    val version: String = "v2.4.0 (Build 2026.11)",
-    val descriptionBn: String = "দ্রুতগতির মোবাইল-ফার্স্ট ক্যাম্পাস ব্যবস্থাপনা, লাইভ নোটিশ, ভর্তি ও ব্লাড ডোনার নেটওয়ার্কের জন্য নির্মিত অফিশিয়াল স্কুল পোর্টাল।",
-    val descriptionEn: String = "Official mobile-first campus portal engineered for fast admissions, live notices, academic tracking, and blood donor support.",
-    val departmentBn: String = "ক্যাম্পাস আইটি ও ডিজিটাল সিস্টেমস বিভাগ",
-    val departmentEn: String = "Campus IT & Digital Systems Department",
+    val titleBn: String = "App Developer",
+    val titleEn: String = "App Developer",
+    val nameBn: String = "MIJANUR RAHMAN MIRAJ",
+    val nameEn: String = "MIJANUR RAHMAN MIRAJ",
+    val roleBn: String = "CSE 2ND YEAR",
+    val roleEn: String = "CSE 2ND YEAR",
+    val version: String = "v2.5.1 (Build 2026.11)",
+    val descriptionBn: String = "দ্রুতগতির মোবাইল-ফার্স্ট ক্যাম্পাস ব্যবস্থাপনা, লাইভ নোটিশ, ভর্তি, রুটিন, সিলেবাস, ফলাফল ও প্রবেশপত্রের জন্য নির্মিত অফিশিয়াল স্কুল পোর্টাল।",
+    val descriptionEn: String = "Official mobile-first campus portal engineered for admissions, exam routines, syllabus, results, admit cards, and blood donor support.",
+    val departmentBn: String = "UNIVERSITY OF RAJSHAHI",
+    val departmentEn: String = "UNIVERSITY OF RAJSHAHI",
     val supportEmail: String = "tech@mogolbasaschool.edu.bd"
 )
 
@@ -194,18 +317,105 @@ data class BloodDonorItem(
     val areaBn: String,
     val areaEn: String,
     val phone: String,
-    val available: Boolean = true
+    val available: Boolean = true,
+    val consented: Boolean = true,
+    val verified: Boolean = true
+)
+
+data class BloodRequestItem(
+    val id: String,
+    val patientName: String,
+    val bloodGroup: String,
+    val unitsNeeded: String,
+    val area: String,
+    val contactPhone: String,
+    val urgency: String = "Urgent",
+    val createdAt: String = "Today",
+    val status: String = "OPEN"
 )
 
 data class ExamRoutineItem(
+    val id: String,
+    val examName: String,
+    val className: String,
+    val section: String,
     val subjectBn: String,
     val subjectEn: String,
     val dateBn: String,
     val dateEn: String,
-    val timeBn: String,
-    val timeEn: String,
+    val dayBn: String,
+    val dayEn: String,
+    val startTime: String,
+    val endTime: String,
     val roomBn: String,
-    val roomEn: String
+    val roomEn: String,
+    val examType: String = "Written",
+    val instructions: String = "Bring Admit Card and school ID 15 minutes before exam.",
+    val isPublished: Boolean = true
+) {
+    val timeBn: String get() = "$startTime – $endTime"
+    val timeEn: String get() = "$startTime – $endTime"
+}
+
+data class SyllabusItem(
+    val id: String,
+    val className: String,
+    val subjectBn: String,
+    val subjectEn: String,
+    val term: String,
+    val chaptersBn: String,
+    val chaptersEn: String,
+    val notesBn: String,
+    val notesEn: String,
+    val isPublished: Boolean = true
+)
+
+data class SubjectMark(
+    val subjectBn: String,
+    val subjectEn: String,
+    val fullMarks: Int,
+    val passMarks: Int,
+    val obtainedMarks: Int,
+    val grade: String,
+    val gpa: Double
+)
+
+data class StudentResultItem(
+    val id: String,
+    val studentId: String,
+    val studentNameBn: String,
+    val studentNameEn: String,
+    val roll: String,
+    val className: String,
+    val section: String,
+    val examName: String,
+    val subjectMarks: List<SubjectMark>,
+    val totalMarks: Int,
+    val totalFullMarks: Int,
+    val gpa: String,
+    val grade: String,
+    val position: String,
+    val remarksBn: String,
+    val remarksEn: String,
+    val isPublished: Boolean = true
+)
+
+data class AdmitCardItem(
+    val id: String,
+    val studentId: String,
+    val studentNameBn: String,
+    val studentNameEn: String,
+    val className: String,
+    val section: String,
+    val roll: String,
+    val examName: String,
+    val examSession: String,
+    val examDateRange: String,
+    val examCenterBn: String,
+    val examCenterEn: String,
+    val instructionsBn: String,
+    val instructionsEn: String,
+    val isPublished: Boolean = true
 )
 
 data class AcademicEventItem(
@@ -250,13 +460,29 @@ data class ClubItem(
 
 data class StudentDirectoryItem(
     val id: String,
+    val studentId: String,
     val nameBn: String,
     val nameEn: String,
+    val className: String,
     val classBn: String,
     val classEn: String,
+    val section: String,
     val roll: String,
     val bloodGroup: String,
-    val gpa: String
+    val gpa: String,
+    val guardianNameBn: String,
+    val guardianNameEn: String,
+    val emergencyPhone: String,
+    val dateOfBirth: String = "",
+    val gender: String = "Male",
+    val fatherName: String = "",
+    val motherName: String = "",
+    val address: String = "",
+    val admissionDate: String = "2026-01-01",
+    val academicYear: String = "2026",
+    val photoUri: String? = null,
+    val status: String = "Active",
+    val userId: String = ""
 )
 
 data class ResultLookupOutcome(
@@ -270,3 +496,70 @@ data class ResultLookupOutcome(
     val statusBn: String = "",
     val statusEn: String = ""
 )
+
+enum class PortalCategory(
+    val labelEn: String,
+    val labelBn: String
+) {
+    ADMISSION("Admission", "ভর্তি"),
+    ADMIT_CARD("Admit Card", "প্রবেশপত্র"),
+    EXAM_ROUTINE("Exam Routine", "পরীক্ষার রুটিন"),
+    SYLLABUS("Syllabus", "সিলেবাস"),
+    ATTENDANCE("Attendance", "উপস্থিতি"),
+    RESULT("Result", "ফলাফল"),
+    BLOOD_DONATE("Blood Donate", "রক্তদান");
+
+    fun subCategories(): List<String> = when (this) {
+        EXAM_ROUTINE -> EXAM_ROUTINE_SUBCATEGORIES
+        RESULT -> RESULT_SUBCATEGORIES
+        else -> emptyList()
+    }
+}
+
+val EXAM_ROUTINE_SUBCATEGORIES: List<String> = listOf(
+    "Admission", "Weekly", "1st Term", "2nd Term", "Final"
+)
+
+val RESULT_SUBCATEGORIES: List<String> = listOf(
+    "Admission", "Weekly", "1st Term", "2nd Term"
+)
+
+val PORTAL_CLASSES: List<String> = listOf(
+    "Play", "KG",
+    "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+    "Class 6", "Class 7", "Class 8", "Class 9"
+)
+
+val PORTAL_CLASS9_GROUPS: List<String> = listOf(
+    "Science", "Humanities", "Commerce"
+)
+
+data class PortalPreviewMetric(
+    val labelEn: String,
+    val labelBn: String,
+    val value: String
+)
+
+data class PortalPreviewRecord(
+    val category: PortalCategory,
+    val subCategory: String? = null,
+    val className: String,
+    val groupName: String? = null,
+    val rollNumber: String,
+    val studentNameBn: String,
+    val studentNameEn: String,
+    val studentId: String,
+    val titleEn: String,
+    val titleBn: String,
+    val subtitleEn: String,
+    val subtitleBn: String,
+    val statusBadgeEn: String,
+    val statusBadgeBn: String,
+    val metrics: List<PortalPreviewMetric>,
+    val tableHeadersEn: List<String>,
+    val tableHeadersBn: List<String>,
+    val tableRows: List<List<String>>,
+    val footerNoteEn: String,
+    val footerNoteBn: String
+)
+

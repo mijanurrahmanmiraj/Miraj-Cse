@@ -46,6 +46,7 @@ fun PortalTopHeader(
     onControlClick: () -> Unit,
     onLanguageToggle: () -> Unit,
     onNotificationsClick: () -> Unit,
+    onAuthClick: () -> Unit,
     onSelectPortalMode: (PortalMode) -> Unit
 ) {
     val ext = LocalPortalColors.current
@@ -202,7 +203,7 @@ fun PortalTopHeader(
 
             HorizontalDivider(color = ext.cardBorder.copy(alpha = 0.7f), thickness = 0.75.dp)
 
-            // Action Utility Strip (Lock/Admin + কন্ট্রোল pill + ENG toggle + Portal Mode switcher)
+            // Action Utility Strip (Lock/Admin + কন্ট্রোল pill + Login/Account pill + ENG toggle + Portal Mode switcher)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -211,11 +212,11 @@ fun PortalTopHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Lock/Admin Icon Button
+                // One-Touch App Lock Icon Button
                 Surface(
                     shape = CircleShape,
-                    color = if (uiState.isControlMode) ext.emeraldTint else ext.subtleSurface,
-                    border = BorderStroke(1.dp, if (uiState.isControlMode) ext.emerald else ext.cardBorder),
+                    color = ext.softRoseCard,
+                    border = BorderStroke(1.dp, ext.roseAccent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
@@ -224,9 +225,9 @@ fun PortalTopHeader(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (uiState.isControlMode) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                            contentDescription = if (isBn) "অ্যাডমিন লক" else "Admin lock",
-                            tint = if (uiState.isControlMode) ext.emerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = if (isBn) "অ্যাপ লক করুন (One-Touch Lock)" else "Lock App (One-Touch Lock)",
+                            tint = ext.roseAccent,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -235,8 +236,8 @@ fun PortalTopHeader(
                 // "কন্ট্রোল" (Control) Pill Button
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (uiState.isControlMode) ext.navyAction else ext.subtleSurface,
-                    border = BorderStroke(1.dp, if (uiState.isControlMode) ext.navyAction else ext.cardBorder),
+                    color = if (uiState.isControlMode && uiState.isStaffOrAdmin) ext.navyAction else ext.subtleSurface,
+                    border = BorderStroke(1.dp, if (uiState.isControlMode && uiState.isStaffOrAdmin) ext.navyAction else ext.cardBorder),
                     modifier = Modifier
                         .height(34.dp)
                         .clip(RoundedCornerShape(50))
@@ -251,14 +252,54 @@ fun PortalTopHeader(
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = if (uiState.isControlMode) Color.White else MaterialTheme.colorScheme.primary,
+                            tint = if (uiState.isControlMode && uiState.isStaffOrAdmin) Color.White else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isBn) "কন্ট্রোল" else "Control",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (uiState.isControlMode) Color.White else MaterialTheme.colorScheme.onSurface
+                            color = if (uiState.isControlMode && uiState.isStaffOrAdmin) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Login / Authenticated Account Pill
+                val loggedUser = uiState.currentUser
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (loggedUser != null) ext.emeraldTint else ext.orangeAction.copy(alpha = 0.12f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (loggedUser != null) ext.emerald.copy(alpha = 0.45f) else ext.orangeAction.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onAuthClick)
+                        .testTag("top_login_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (loggedUser != null) Icons.Rounded.VerifiedUser else Icons.Rounded.Login,
+                            contentDescription = null,
+                            tint = if (loggedUser != null) ext.emerald else ext.orangeAction,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (loggedUser != null) {
+                                if (isBn) loggedUser.role.labelBn else loggedUser.role.labelEn
+                            } else {
+                                if (isBn) "লগইন" else "Sign In"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (loggedUser != null) ext.emerald else ext.orangeAction,
+                            maxLines = 1
                         )
                     }
                 }
@@ -439,12 +480,20 @@ fun PortalNavigationDrawerContent(
     uiState: PortalUiState,
     onSelectTab: (BottomTab) -> Unit,
     onOpenModal: (ActiveModal) -> Unit,
+    onAuthClick: () -> Unit,
+    onLogout: () -> Unit,
+    onLockApp: () -> Unit,
+    onGoogleSignOut: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleTheme: () -> Unit,
+    onShareApp: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onCloseDrawer: () -> Unit
 ) {
     val ext = LocalPortalColors.current
     val isBn = uiState.isBangla
+    val loggedUser = uiState.currentUser
+    val profile = uiState.studentProfile
 
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -459,36 +508,147 @@ fun PortalNavigationDrawerContent(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Drawer Header
+            // Drawer Header with Avatar + Blood Group Badge + Identity Pills
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ext.navyAction,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_school_icon_fg),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                    )
-                    Column {
-                        Text(
-                            text = if (isBn) "মোগলবাসা স্কুল পোর্টাল" else "Mogolbasa School Portal",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isBn) "মোড: ${uiState.portalMode.labelBn}" else "Mode: ${uiState.portalMode.labelEn}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(modifier = Modifier.size(54.dp)) {
+                            if (!profile.photoUri.isNullOrBlank() && loggedUser != null) {
+                                coil.compose.AsyncImage(
+                                    model = profile.photoUri,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, Color.White, CircleShape)
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(
+                                        id = if (loggedUser?.role == UserRole.STUDENT) R.drawable.img_student_avatar else R.drawable.img_school_icon_fg
+                                    ),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(CircleShape)
+                                        .border(1.5.dp, Color.White, CircleShape)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = ext.roseAccent,
+                                border = BorderStroke(1.dp, Color.White),
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            ) {
+                                Text(
+                                    text = profile.bloodGroup,
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (loggedUser != null) {
+                                    if (isBn) loggedUser.displayNameBn else loggedUser.displayNameEn
+                                } else {
+                                    if (isBn) "মোগলবাসা স্কুল পোর্টাল" else "Mogolbasa School Portal"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (loggedUser != null) {
+                                    "${if (isBn) loggedUser.role.labelBn else loggedUser.role.labelEn} • ${loggedUser.userId}"
+                                } else {
+                                    uiState.googleUserEmail ?: if (isBn) "অতিথি মোড • লগইন করুন" else "Guest Mode • Sign In"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (loggedUser?.role == UserRole.STUDENT) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "ID: ${profile.studentId}",
+                                loggedUser.className ?: "Class 10",
+                                "Roll: ${profile.roll}",
+                                "Blood: ${profile.bloodGroup}"
+                            ).forEach { tagText ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Color.White.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = tagText,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                onCloseDrawer()
+                                onAuthClick()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ext.orangeAction),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (loggedUser != null) {
+                                    if (isBn) "অ্যাকাউন্ট / সেটিংস" else "Account / Settings"
+                                } else {
+                                    if (isBn) "লগইন / নিবন্ধন" else "Login / Register"
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (loggedUser != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onCloseDrawer()
+                                    onLogout()
+                                },
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isBn) "লগআউট" else "Logout",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -519,47 +679,150 @@ fun PortalNavigationDrawerContent(
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = ext.cardBorder)
 
             Text(
-                text = if (isBn) "দ্রুত সেবা" else "Quick Services",
+                text = if (isBn) "প্রোফাইল, ব্লাড ও সেবা" else "Profile, Blood & Services",
                 style = MaterialTheme.typography.labelMedium,
                 color = ext.mutedText,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
 
             NavigationDrawerItem(
-                label = { Text(if (isBn) "অনলাইন ভর্তি আবেদন" else "Online Admission") },
+                label = { Text(if (isBn) "ডিজিটাল আইডি ও প্রোফাইল" else "Profile & Digital ID Card") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
-                    onOpenModal(ActiveModal.ADMISSION_FORM)
+                    onOpenModal(ActiveModal.STUDENT_PROFILE)
                 },
-                icon = { Icon(Icons.Rounded.AppRegistration, contentDescription = null) }
+                icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
             )
             NavigationDrawerItem(
-                label = { Text(if (isBn) "ফলাফল অনুসন্ধান" else "Result Search") },
+                label = { Text(if (isBn) "ব্লাড কার্ড ও মেডিক্যাল (${profile.bloodGroup})" else "Blood Card & Medical (${profile.bloodGroup})") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
-                    onOpenModal(ActiveModal.RESULT_SEARCH)
+                    onOpenModal(ActiveModal.BLOOD_CARD)
                 },
-                icon = { Icon(Icons.Rounded.FactCheck, contentDescription = null) }
+                icon = { Icon(Icons.Rounded.Favorite, contentDescription = null, tint = ext.roseAccent) },
+                modifier = Modifier.height(48.dp)
             )
             NavigationDrawerItem(
-                label = { Text(if (isBn) "রক্তদাতা খুঁজুন (২৪/৭)" else "Blood Donor (24/7)") },
+                label = { Text(if (isBn) "রক্তদাতা ও রক্তের আবেদন" else "Blood Donors & Requests") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
                     onOpenModal(ActiveModal.BLOOD_DONORS)
                 },
-                icon = { Icon(Icons.Rounded.Bloodtype, contentDescription = null) }
+                icon = { Icon(Icons.Rounded.Bloodtype, contentDescription = null, tint = ext.roseAccent) },
+                modifier = Modifier.height(48.dp)
             )
             NavigationDrawerItem(
-                label = { Text(if (isBn) "কন্ট্রোল ও এডিট প্যানেল" else "Control & Edit Panel") },
+                label = { Text(if (isBn) "প্রবেশপত্র (Admit Card)" else "Admit Card") },
                 selected = false,
                 onClick = {
                     onCloseDrawer()
-                    onOpenModal(ActiveModal.CONTROL_PANEL)
+                    onOpenModal(ActiveModal.ADMIT_CARD)
                 },
-                icon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) }
+                icon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
+            )
+            NavigationDrawerItem(
+                label = { Text(if (isBn) "অনলাইন ভর্তি আবেদন (Play–৯ম)" else "Online Admission (Play–9)") },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onOpenModal(ActiveModal.ADMISSION_FORM)
+                },
+                icon = { Icon(Icons.Rounded.AppRegistration, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
+            )
+
+            if (uiState.isMasterAdmin) {
+                NavigationDrawerItem(
+                    label = { Text(if (isBn) "নিরাপত্তা অনুরোধ (${uiState.pendingSecurityRequestCount})" else "Security Requests (${uiState.pendingSecurityRequestCount})") },
+                    selected = false,
+                    onClick = {
+                        onCloseDrawer()
+                        onOpenModal(ActiveModal.SECURITY_REQUESTS)
+                    },
+                    icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
+                    modifier = Modifier.height(48.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text(if (isBn) "অডিট লগ" else "Audit Log") },
+                    selected = false,
+                    onClick = {
+                        onCloseDrawer()
+                        onOpenModal(ActiveModal.AUDIT_LOG)
+                    },
+                    icon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+            if (uiState.isStaffOrAdmin) {
+                NavigationDrawerItem(
+                    label = { Text(if (isBn) "কন্ট্রোল ও এডিট প্যানেল" else "Control & Edit Panel") },
+                    selected = false,
+                    onClick = {
+                        onCloseDrawer()
+                        onOpenModal(ActiveModal.CONTROL_PANEL)
+                    },
+                    icon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) },
+                    modifier = Modifier.height(48.dp)
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = ext.cardBorder)
+
+            Text(
+                text = if (isBn) "অ্যাপ ও সহায়তা" else "App & Support",
+                style = MaterialTheme.typography.labelMedium,
+                color = ext.mutedText,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+
+            NavigationDrawerItem(
+                label = { Text(if (isBn) "জরুরি হেল্পলাইন ও সহায়তা" else "Help & Emergency Helpline") },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onOpenModal(ActiveModal.EMERGENCY_HELPDESK)
+                },
+                icon = { Icon(Icons.Rounded.SupportAgent, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
+            )
+            NavigationDrawerItem(
+                label = { Text(if (isBn) "অ্যাপ শেয়ার করুন" else "Share App") },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onShareApp()
+                },
+                icon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
+            )
+            NavigationDrawerItem(
+                label = { Text(if (isBn) "অ্যাপ আপডেট (${uiState.developerInfo.version})" else "App Update (${uiState.developerInfo.version})") },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onShowMessage(
+                        if (isBn) "অ্যাপটি সর্বশেষ ভার্সনে (${uiState.developerInfo.version}) আপডেট আছে।" else "App is up to date (${uiState.developerInfo.version})."
+                    )
+                },
+                icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
+            )
+            NavigationDrawerItem(
+                label = { Text(if (isBn) "স্কুল ও ডেভেলপার সম্পর্কে" else "About School & App") },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onShowMessage(
+                        if (isBn) "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল পোর্টাল • ${uiState.developerInfo.version}" else "Mogolbasa Kindergarten & Garden School Portal • ${uiState.developerInfo.version}"
+                    )
+                },
+                icon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                modifier = Modifier.height(48.dp)
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = ext.cardBorder)
@@ -584,9 +847,44 @@ fun PortalNavigationDrawerContent(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (uiState.isDarkTheme) "Light" else "Dark")
+                    Text(if (isDarkThemeIcon(uiState.isDarkTheme)) "Light" else "Dark")
+                }
+            }
+
+            NavigationDrawerItem(
+                label = {
+                    Text(
+                        text = if (isBn) "অ্যাপ লক করুন (One-Touch Lock)" else "Lock App (One-Touch Lock)",
+                        color = ext.roseAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onLockApp()
+                },
+                icon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = ext.roseAccent) },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("drawer_one_touch_lock_button")
+            )
+
+            if (!uiState.googleUserEmail.isNullOrBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        onCloseDrawer()
+                        onGoogleSignOut()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isBn) "গুগল সাইন আউট" else "Sign Out Google")
                 }
             }
         }
     }
 }
+
+private fun isDarkThemeIcon(isDark: Boolean): Boolean = isDark
