@@ -458,7 +458,7 @@ fun LoginModalContent(
             OutlinedTextField(
                 value = regStudentId,
                 onValueChange = { regStudentId = it; viewModel.clearAuthError() },
-                label = { Text(if (isBn) "ইউনিক স্টুডেন্ট আইডি (যেমন: MKGS-2026-205) *" else "Unique Student ID *") },
+                label = { Text(if (isBn) "ইউনিক স্টুডেন্ট আইডি (যেমন: ${uiState.schoolConfig.safeCodePrefix}-2026-205) *" else "Unique Student ID (${uiState.schoolConfig.safeCodePrefix}-2026-205) *") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("reg_studentid_input")
             )
@@ -790,6 +790,22 @@ fun AccountPanelModalContent(
             ) {
                 Text(if (isBn) "ইউজার নিয়ন্ত্রণ" else "Users & Roles", fontWeight = FontWeight.Bold)
             }
+        }
+
+        Button(
+            onClick = { viewModel.openModal(ActiveModal.SCHOOL_SETUP) },
+            colors = ButtonDefaults.buttonColors(containerColor = ext.emerald, contentColor = Color.White),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .testTag("open_school_setup_button")
+        ) {
+            Icon(Icons.Rounded.Domain, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (isBn) "যেকোনো স্কুল সেটআপ (White-Label Setup)" else "Any School White-Label Setup",
+                fontWeight = FontWeight.Bold
+            )
         }
 
         OutlinedButton(
@@ -1288,7 +1304,7 @@ fun ControlAdminLoginModalContent(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (isBn) "মোগলবাসা কে.জি গার্ডেন স্কুল পোর্টাল" else "Mogolbasa K.G. Garden School Portal",
+                    text = if (isBn) "${uiState.schoolConfig.schoolShortNameBn} পোর্টাল" else "${uiState.schoolConfig.schoolShortNameEn} Portal",
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.mutedText,
                     maxLines = 1,

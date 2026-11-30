@@ -36,6 +36,14 @@ service cloud.firestore {
       );
     }
 
+    function isMasterAdminUser() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'MASTER_ADMIN'
+      );
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -223,6 +231,45 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidSchoolConfig(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.schoolShortNameBn is string && data.schoolShortNameBn.size() >= 1 && data.schoolShortNameBn.size() <= 80 &&
+        data.schoolShortNameEn is string && data.schoolShortNameEn.size() >= 1 && data.schoolShortNameEn.size() <= 80 &&
+        data.schoolFullNameBn is string && data.schoolFullNameBn.size() >= 1 && data.schoolFullNameBn.size() <= 160 &&
+        data.schoolFullNameEn is string && data.schoolFullNameEn.size() >= 1 && data.schoolFullNameEn.size() <= 160 &&
+        data.schoolCodePrefix is string && data.schoolCodePrefix.size() >= 1 && data.schoolCodePrefix.size() <= 20 &&
+        data.locationShortBn is string && data.locationShortBn.size() <= 80 &&
+        data.locationShortEn is string && data.locationShortEn.size() <= 80 &&
+        data.eiinNumber is string && data.eiinNumber.size() <= 40 &&
+        data.establishedYear is string && data.establishedYear.size() <= 20 &&
+        data.bkashNumber is string && data.bkashNumber.size() <= 30 &&
+        data.nagadNumber is string && data.nagadNumber.size() <= 30 &&
+        data.rocketNumber is string && data.rocketNumber.size() <= 30 &&
+        data.heroTitleBn is string && data.heroTitleBn.size() <= 200 &&
+        data.heroTitleEn is string && data.heroTitleEn.size() <= 200 &&
+        data.heroTaglineBn is string && data.heroTaglineBn.size() <= 400 &&
+        data.heroTaglineEn is string && data.heroTaglineEn.size() <= 400 &&
+        data.heroBadgeBn is string && data.heroBadgeBn.size() <= 200 &&
+        data.heroBadgeEn is string && data.heroBadgeEn.size() <= 200 &&
+        data.principalNameBn is string && data.principalNameBn.size() <= 100 &&
+        data.principalNameEn is string && data.principalNameEn.size() <= 100 &&
+        data.principalDesignationBn is string && data.principalDesignationBn.size() <= 160 &&
+        data.principalDesignationEn is string && data.principalDesignationEn.size() <= 160 &&
+        data.principalQuoteBn is string && data.principalQuoteBn.size() <= 500 &&
+        data.principalQuoteEn is string && data.principalQuoteEn.size() <= 500 &&
+        data.addressBn is string && data.addressBn.size() <= 200 &&
+        data.addressEn is string && data.addressEn.size() <= 200 &&
+        data.officePhone is string && data.officePhone.size() <= 30 &&
+        data.hotline is string && data.hotline.size() <= 30 &&
+        data.emergencyHelpline is string && data.emergencyHelpline.size() <= 30 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.hoursBn is string && data.hoursBn.size() <= 120 &&
+        data.hoursEn is string && data.hoursEn.size() <= 120 &&
+        data.smsSenderId is string && data.smsSenderId.size() <= 40 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // 1. User Profiles (PII-isolated per owner UID)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
@@ -232,6 +279,7 @@ service cloud.firestore {
         isValidId(userId) &&
         request.auth.uid == userId &&
         incoming().userId == request.auth.uid &&
+        (isAdmin() || incoming().portalMode in ['STUDENT', 'GUARDIAN']) &&
         incoming().keys().hasAll(['userId', 'displayName', 'portalMode', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['userId', 'displayName', 'email', 'portalMode', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming());
@@ -240,6 +288,7 @@ service cloud.firestore {
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         request.auth.uid == userId &&
+        (isAdmin() || incoming().portalMode in ['STUDENT', 'GUARDIAN']) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'portalMode', 'preferredLanguage', 'updatedAt']);
@@ -480,9 +529,9 @@ service cloud.firestore {
     // 8. Student Results
     match /results/{resultId} {
       allow get: if isSignedIn() && isValidId(resultId) &&
-        (isAdmin() || (resource != null && (existing().published == true || existing().ownerId == request.auth.uid)));
+        (isAdmin() || (resource != null && existing().ownerId == request.auth.uid));
       allow list: if isSignedIn() &&
-        (resource.data.published == true || resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+        (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
 
       allow create: if isSignedIn() &&
         isValidId(resultId) &&
@@ -518,9 +567,9 @@ service cloud.firestore {
     // 9. Admit Cards
     match /admit_cards/{cardId} {
       allow get: if isSignedIn() && isValidId(cardId) &&
-        (isAdmin() || (resource != null && (existing().published == true || existing().ownerId == request.auth.uid)));
+        (isAdmin() || (resource != null && existing().ownerId == request.auth.uid));
       allow list: if isSignedIn() &&
-        (resource.data.published == true || resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
+        (resource.data.ownerId == request.auth.uid || isBootstrappedAdmin());
 
       allow create: if isSignedIn() &&
         isValidId(cardId) &&
@@ -620,6 +669,59 @@ service cloud.firestore {
         ]);
 
       allow delete: if isSignedIn() && isValidId(reqId) && isAdmin();
+    }
+
+    // 12. White-Label School Institution Configuration (Signed-in readable; Master Admin writable only)
+    match /school_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isValidId(configId) &&
+        configId == 'institution' &&
+        isMasterAdminUser() &&
+        incoming().ownerId == request.auth.uid &&
+        isValidSchoolConfig(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'schoolShortNameBn', 'schoolShortNameEn', 'schoolFullNameBn', 'schoolFullNameEn',
+          'schoolCodePrefix', 'locationShortBn', 'locationShortEn', 'eiinNumber', 'establishedYear',
+          'bkashNumber', 'nagadNumber', 'rocketNumber',
+          'heroTitleBn', 'heroTitleEn', 'heroTaglineBn', 'heroTaglineEn', 'heroBadgeBn', 'heroBadgeEn',
+          'principalNameBn', 'principalNameEn', 'principalDesignationBn', 'principalDesignationEn',
+          'principalQuoteBn', 'principalQuoteEn',
+          'addressBn', 'addressEn', 'officePhone', 'hotline', 'emergencyHelpline', 'email',
+          'hoursBn', 'hoursEn', 'smsSenderId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'schoolShortNameBn', 'schoolShortNameEn', 'schoolFullNameBn', 'schoolFullNameEn',
+          'schoolCodePrefix', 'locationShortBn', 'locationShortEn', 'eiinNumber', 'establishedYear',
+          'bkashNumber', 'nagadNumber', 'rocketNumber',
+          'heroTitleBn', 'heroTitleEn', 'heroTaglineBn', 'heroTaglineEn', 'heroBadgeBn', 'heroBadgeEn',
+          'principalNameBn', 'principalNameEn', 'principalDesignationBn', 'principalDesignationEn',
+          'principalQuoteBn', 'principalQuoteEn',
+          'addressBn', 'addressEn', 'officePhone', 'hotline', 'emergencyHelpline', 'email',
+          'hoursBn', 'hoursEn', 'smsSenderId', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn() &&
+        isValidId(configId) &&
+        configId == 'institution' &&
+        isMasterAdminUser() &&
+        isValidSchoolConfig(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'schoolShortNameBn', 'schoolShortNameEn', 'schoolFullNameBn', 'schoolFullNameEn',
+          'schoolCodePrefix', 'locationShortBn', 'locationShortEn', 'eiinNumber', 'establishedYear',
+          'bkashNumber', 'nagadNumber', 'rocketNumber',
+          'heroTitleBn', 'heroTitleEn', 'heroTaglineBn', 'heroTaglineEn', 'heroBadgeBn', 'heroBadgeEn',
+          'principalNameBn', 'principalNameEn', 'principalDesignationBn', 'principalDesignationEn',
+          'principalQuoteBn', 'principalQuoteEn',
+          'addressBn', 'addressEn', 'officePhone', 'hotline', 'emergencyHelpline', 'email',
+          'hoursBn', 'hoursEn', 'smsSenderId', 'updatedAt'
+        ]);
+
+      allow delete: if isMasterAdminUser() && isValidId(configId);
     }
   }
 }

@@ -19,10 +19,14 @@ data class ParsedStudentQr(
 
 object QrCodeHelper {
 
-    fun encodeStudentQrPayload(student: StudentDirectoryItem): String {
+    fun encodeStudentQrPayload(
+        student: StudentDirectoryItem,
+        codePrefix: String = "MKGS"
+    ): String {
         val group = student.resolvedGroupName()
+        val safePrefix = codePrefix.uppercase().filter { it.isLetterOrDigit() }.ifBlank { "SCH" }
         return JSONObject().apply {
-            put("type", "MKGS_STUDENT_ID")
+            put("type", "${safePrefix}_STUDENT_ID")
             put("studentId", student.studentId)
             put("name", student.nameEn)
             put("className", student.className)
@@ -77,8 +81,8 @@ object QrCodeHelper {
         return ParsedStudentQr(studentId = trimmed)
     }
 
-    fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap {
-        val safeContent = content.ifBlank { "MKGS" }
+    fun generateQrBitmap(content: String, sizePx: Int = 512, fallbackCode: String = "SCHOOL"): Bitmap {
+        val safeContent = content.ifBlank { fallbackCode.ifBlank { "SCHOOL" } }
         val safeSize = sizePx.coerceIn(128, 1024)
         val hints = mapOf(
             EncodeHintType.MARGIN to 1,

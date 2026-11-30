@@ -453,6 +453,48 @@ data class CloudBloodRequestDto(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class CloudSchoolConfigDto(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val schoolShortNameBn: String = "",
+    val schoolShortNameEn: String = "",
+    val schoolFullNameBn: String = "",
+    val schoolFullNameEn: String = "",
+    val schoolCodePrefix: String = "SCH",
+    val locationShortBn: String = "",
+    val locationShortEn: String = "",
+    val eiinNumber: String = "",
+    val establishedYear: String = "",
+    val bkashNumber: String = "",
+    val nagadNumber: String = "",
+    val rocketNumber: String = "",
+    val heroTitleBn: String = "",
+    val heroTitleEn: String = "",
+    val heroTaglineBn: String = "",
+    val heroTaglineEn: String = "",
+    val heroBadgeBn: String = "",
+    val heroBadgeEn: String = "",
+    val principalNameBn: String = "",
+    val principalNameEn: String = "",
+    val principalDesignationBn: String = "",
+    val principalDesignationEn: String = "",
+    val principalQuoteBn: String = "",
+    val principalQuoteEn: String = "",
+    val addressBn: String = "",
+    val addressEn: String = "",
+    val officePhone: String = "",
+    val hotline: String = "",
+    val emergencyHelpline: String = "",
+    val email: String = "",
+    val hoursBn: String = "",
+    val hoursEn: String = "",
+    val smsSenderId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 class FirestoreSyncRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -857,7 +899,7 @@ class FirestoreSyncRepository(
     fun observeResults(): Flow<List<StudentResultItem>> = flow {
         val user = auth.currentUser ?: error("User must be signed in")
         val path = "results"
-        val query = if (isBootstrappedMasterAdmin(user)) db.collection(path) else db.collection(path).whereEqualTo("published", true)
+        val query = if (isBootstrappedMasterAdmin(user)) db.collection(path) else db.collection(path).whereEqualTo("ownerId", user.uid)
         emitAll(
             query.snapshots().map { snapshot ->
                 snapshot.toObjects(CloudResultDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -924,7 +966,7 @@ class FirestoreSyncRepository(
     fun observeAdmitCards(): Flow<List<AdmitCardItem>> = flow {
         val user = auth.currentUser ?: error("User must be signed in")
         val path = "admit_cards"
-        val query = if (isBootstrappedMasterAdmin(user)) db.collection(path) else db.collection(path).whereEqualTo("published", true)
+        val query = if (isBootstrappedMasterAdmin(user)) db.collection(path) else db.collection(path).whereEqualTo("ownerId", user.uid)
         emitAll(
             query.snapshots().map { snapshot ->
                 snapshot.toObjects(CloudAdmitCardDto::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1053,6 +1095,83 @@ class FirestoreSyncRepository(
         }
     }
 
+    fun observeSchoolConfig(): Flow<CloudSchoolConfigDto?> = flow {
+        auth.currentUser ?: error("User must be signed in")
+        emitAll(
+            db.collection("school_config").document(INSTITUTION_CONFIG_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        CloudSchoolConfigDto::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+        )
+    }
+
+    suspend fun upsertSchoolConfig(
+        schoolConfig: SchoolProfileConfig,
+        heroInfo: HeroBannerInfo,
+        principalInfo: PrincipalInfo,
+        contactInfo: ContactInfo,
+        smsSenderId: String
+    ): Result<Unit> {
+        val path = "school_config/$INSTITUTION_CONFIG_DOC_ID"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("school_config").document(INSTITUTION_CONFIG_DOC_ID)
+            val existing = docRef.get().await()
+            val fields = mapOf(
+                "schoolShortNameBn" to schoolConfig.schoolShortNameBn.trim().take(80).ifBlank { "স্কুল" },
+                "schoolShortNameEn" to schoolConfig.schoolShortNameEn.trim().take(80).ifBlank { "School" },
+                "schoolFullNameBn" to schoolConfig.schoolFullNameBn.trim().take(160).ifBlank { "শিক্ষা প্রতিষ্ঠান" },
+                "schoolFullNameEn" to schoolConfig.schoolFullNameEn.trim().take(160).ifBlank { "Academic Institution" },
+                "schoolCodePrefix" to schoolConfig.safeCodePrefix.take(20),
+                "locationShortBn" to schoolConfig.locationShortBn.trim().take(80),
+                "locationShortEn" to schoolConfig.locationShortEn.trim().take(80),
+                "eiinNumber" to schoolConfig.eiinNumber.trim().take(40),
+                "establishedYear" to schoolConfig.establishedYear.trim().take(20),
+                "bkashNumber" to schoolConfig.bkashNumber.trim().take(30),
+                "nagadNumber" to schoolConfig.nagadNumber.trim().take(30),
+                "rocketNumber" to schoolConfig.rocketNumber.trim().take(30),
+                "heroTitleBn" to heroInfo.titleBn.trim().take(200),
+                "heroTitleEn" to heroInfo.titleEn.trim().take(200),
+                "heroTaglineBn" to heroInfo.taglineBn.trim().take(400),
+                "heroTaglineEn" to heroInfo.taglineEn.trim().take(400),
+                "heroBadgeBn" to heroInfo.statusBadgeBn.trim().take(200),
+                "heroBadgeEn" to heroInfo.statusBadgeEn.trim().take(200),
+                "principalNameBn" to principalInfo.nameBn.trim().take(100),
+                "principalNameEn" to principalInfo.nameEn.trim().take(100),
+                "principalDesignationBn" to principalInfo.designationBn.trim().take(160),
+                "principalDesignationEn" to principalInfo.designationEn.trim().take(160),
+                "principalQuoteBn" to principalInfo.quoteBn.trim().take(500),
+                "principalQuoteEn" to principalInfo.quoteEn.trim().take(500),
+                "addressBn" to contactInfo.addressBn.trim().take(200),
+                "addressEn" to contactInfo.addressEn.trim().take(200),
+                "officePhone" to contactInfo.officePhone.trim().take(30),
+                "hotline" to contactInfo.hotline.trim().take(30),
+                "emergencyHelpline" to contactInfo.emergencyHelpline.trim().take(30),
+                "email" to contactInfo.email.trim().take(120),
+                "hoursBn" to contactInfo.hoursBn.trim().take(120),
+                "hoursEn" to contactInfo.hoursEn.trim().take(120),
+                "smsSenderId" to smsSenderId.trim().take(40),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!existing.exists()) {
+                docRef.set(fields + ("ownerId" to uid) + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun deleteById(collection: String, docId: String): Result<Unit> {
         val safeId = sanitizeFirestoreDocId(docId)
         val path = "$collection/$safeId"
@@ -1075,5 +1194,6 @@ class FirestoreSyncRepository(
 
     companion object {
         private const val MASTER_ADMIN_EMAIL = "mijanurrahmanmiraj2006@gmail.com"
+        private const val INSTITUTION_CONFIG_DOC_ID = "institution"
     }
 }

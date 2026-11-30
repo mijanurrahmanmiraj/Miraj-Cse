@@ -31,7 +31,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.SchoolProfileConfig
 import com.example.ui.theme.*
 
 @Composable
@@ -41,7 +43,8 @@ fun AppMasterLockScreen(
     onToggleLanguage: () -> Unit,
     onUnlock: (String) -> Unit,
     onClearError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    schoolConfig: SchoolProfileConfig = SchoolProfileConfig()
 ) {
     val ext = LocalPortalColors.current
     var passcode by remember { mutableStateOf("") }
@@ -108,23 +111,33 @@ fun AppMasterLockScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             // School Emblem
-            Image(
-                painter = painterResource(id = R.drawable.img_school_icon_fg),
-                contentDescription = if (isBangla) "স্কুল লোগো" else "School emblem",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(88.dp)
-                    .clip(CircleShape)
-                    .border(3.dp, Color.White, CircleShape)
-            )
+            val emblemModifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .border(3.dp, Color.White, CircleShape)
+            if (!schoolConfig.customLogoUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = schoolConfig.customLogoUri,
+                    contentDescription = if (isBangla) "স্কুল লোগো" else "School emblem",
+                    contentScale = ContentScale.Crop,
+                    modifier = emblemModifier
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.img_school_icon_fg),
+                    contentDescription = if (isBangla) "স্কুল লোগো" else "School emblem",
+                    contentScale = ContentScale.Crop,
+                    modifier = emblemModifier
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
                 text = if (isBangla) {
-                    "মোগলবাসা কিন্ডারগার্টেন গার্ডেন স্কুল"
+                    schoolConfig.schoolFullNameBn
                 } else {
-                    "Mogolbasa Kindergarten & Garden School"
+                    schoolConfig.schoolFullNameEn
                 },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,

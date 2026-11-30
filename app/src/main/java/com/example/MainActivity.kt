@@ -28,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.FirestoreSyncRepository
+import com.example.data.SchoolConfigStore
 import com.example.model.APP_VERSION
 import com.example.model.ActiveModal
 import com.example.model.AdmitCardItem
@@ -76,6 +77,7 @@ fun AppNavigation() {
                 val initialUser = Firebase.auth.currentUser
                 PortalViewModel(
                     cloudSync = FirestoreSyncRepository(db),
+                    configStore = SchoolConfigStore(app),
                     currentGoogleUid = initialUser?.uid,
                     currentGoogleEmail = initialUser?.email
                 )
@@ -149,7 +151,12 @@ fun SchoolPortalApp(
             pendingPdfBytes = bytes
             savePdfAsLauncher.launch(fileName)
         } else {
-            PdfDocumentManager.savePdfToDownloads(context, fileName, bytes).onSuccess { savedPath ->
+            PdfDocumentManager.savePdfToDownloads(
+                context = context,
+                fileName = fileName,
+                pdfBytes = bytes,
+                folderName = uiState.schoolConfig.downloadFolderName
+            ).onSuccess { savedPath ->
                 showToastMessage(
                     if (uiState.isBangla) "PDF সংরক্ষিত হয়েছে: $savedPath" else "Saved PDF: $savedPath"
                 )
@@ -166,7 +173,7 @@ fun SchoolPortalApp(
     }
 
     fun downloadPortalPreviewPdf(preview: PortalPreviewRecord) {
-        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview)
+        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview, uiState.schoolConfig, uiState.principalInfo)
         val safeCategory = preview.category.labelEn.replace(" ", "_")
         val safeClass = preview.className.replace(" ", "_")
         val safeRoll = preview.rollNumber.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -174,42 +181,42 @@ fun SchoolPortalApp(
     }
 
     fun printPortalPreviewPdf(preview: PortalPreviewRecord) {
-        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview)
+        val bytes = PdfDocumentManager.generatePortalPreviewPdf(context, preview, uiState.schoolConfig, uiState.principalInfo)
         val safeCategory = preview.category.labelEn.replace(" ", "_")
         val safeClass = preview.className.replace(" ", "_")
         handlePdfPrint("${safeCategory}_${safeClass}_Roll_${preview.rollNumber}", bytes)
     }
 
     fun downloadBlankAdmissionPdf(selectedClass: String?, selectedGroup: String?) {
-        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup)
+        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup, uiState.schoolConfig, uiState.principalInfo)
         val clsTag = (selectedClass ?: "General").replace(" ", "_")
         handlePdfDownload("Blank_Admission_Form_${clsTag}.pdf", bytes, chooseLocation = false)
     }
 
     fun printBlankAdmissionPdf(selectedClass: String?, selectedGroup: String?) {
-        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup)
+        val bytes = PdfDocumentManager.generateBlankAdmissionFormPdf(context, selectedClass, selectedGroup, uiState.schoolConfig, uiState.principalInfo)
         handlePdfPrint("Blank_Admission_Form", bytes)
     }
 
     fun downloadFeeReceiptPdf(receipt: FeePaymentReceipt) {
-        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt)
+        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt, uiState.schoolConfig, uiState.principalInfo)
         val safeId = receipt.receiptNo.replace(Regex("[^A-Za-z0-9_-]"), "_")
         handlePdfDownload("Fee_Receipt_${safeId}.pdf", bytes, chooseLocation = false)
     }
 
     fun printFeeReceiptPdf(receipt: FeePaymentReceipt) {
-        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt)
+        val bytes = PdfDocumentManager.generateFeeReceiptPdf(context, receipt, uiState.schoolConfig, uiState.principalInfo)
         handlePdfPrint("Fee_Receipt_${receipt.receiptNo}", bytes)
     }
 
     fun downloadStudentQrIdCardPdf(student: StudentDirectoryItem) {
-        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student)
+        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student, uiState.schoolConfig, uiState.principalInfo)
         val safeId = student.studentId.replace(Regex("[^A-Za-z0-9_-]"), "_")
         handlePdfDownload("QR_ID_Card_${safeId}.pdf", bytes, chooseLocation = false)
     }
 
     fun printStudentQrIdCardPdf(student: StudentDirectoryItem) {
-        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student)
+        val bytes = PdfDocumentManager.generateStudentQrIdCardPdf(context, student, uiState.schoolConfig, uiState.principalInfo)
         handlePdfPrint("QR_ID_Card_${student.studentId}", bytes)
     }
 
@@ -252,6 +259,26 @@ fun SchoolPortalApp(
         }
     }
 
+    val schoolLogoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.updateSchoolLogoPhoto(uri).onSuccess {
+                showToastMessage(
+                    if (uiState.isBangla) "স্কুল লোগো আপডেট করা হয়েছে" else "School logo updated"
+                )
+            }.onFailure { err ->
+                showToastMessage(err.message ?: "Master Admin access required")
+            }
+        }
+    }
+
     BackHandler(enabled = uiState.selectedTab != BottomTab.HOME) {
         viewModel.selectBottomTab(BottomTab.HOME)
     }
@@ -285,7 +312,7 @@ fun SchoolPortalApp(
 
     fun sendEmail(email: String) {
         val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")).apply {
-            putExtra(Intent.EXTRA_SUBJECT, "School Portal Inquiry - Mogolbasa Kindergarten & Garden School")
+            putExtra(Intent.EXTRA_SUBJECT, "School Portal Inquiry - ${uiState.schoolConfig.schoolFullNameEn}")
         }
         try {
             context.startActivity(intent)
@@ -297,13 +324,13 @@ fun SchoolPortalApp(
     fun shareApp() {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Mogolbasa Kindergarten & Garden School Portal")
+            putExtra(Intent.EXTRA_SUBJECT, "${uiState.schoolConfig.schoolFullNameEn} Portal")
             putExtra(
                 Intent.EXTRA_TEXT,
                 if (uiState.isBangla) {
-                    "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল স্মার্ট পোর্টাল অ্যাপ ($APP_VERSION)"
+                    "${uiState.schoolConfig.schoolFullNameBn} স্মার্ট পোর্টাল অ্যাপ ($APP_VERSION)"
                 } else {
-                    "Mogolbasa Kindergarten & Garden School Smart Portal App ($APP_VERSION)"
+                    "${uiState.schoolConfig.schoolFullNameEn} Smart Portal App ($APP_VERSION)"
                 }
             )
         }
@@ -330,7 +357,8 @@ fun SchoolPortalApp(
                     onUnlock = { password ->
                         viewModel.unlockApp(password)
                     },
-                    onClearError = { viewModel.clearAuthError() }
+                    onClearError = { viewModel.clearAuthError() },
+                    schoolConfig = uiState.schoolConfig
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -380,7 +408,18 @@ fun SchoolPortalApp(
                                     onAuthClick = {
                                         viewModel.openModal(if (uiState.isLoggedIn) ActiveModal.ACCOUNT_PANEL else ActiveModal.LOGIN)
                                     },
-                                    onSelectPortalMode = { viewModel.selectPortalMode(it) }
+                                    onSelectPortalMode = { mode ->
+                                        viewModel.selectPortalMode(mode).onFailure { err ->
+                                            showToastMessage(
+                                                err.message ?: if (uiState.isBangla) {
+                                                    "অ্যাডমিন বা শিক্ষক লগইন প্রয়োজন।"
+                                                } else {
+                                                    "Admin or Teacher login required."
+                                                }
+                                            )
+                                            viewModel.openModal(ActiveModal.CONTROL_PANEL)
+                                        }
+                                    }
                                 )
                             },
                 bottomBar = {
@@ -435,27 +474,27 @@ fun SchoolPortalApp(
                                     viewModel = viewModel,
                                     onOpenModal = { viewModel.openModal(it) },
                                     onDownloadRoutinePdf = { className: String, items: List<ExamRoutineItem>, chooseLoc: Boolean ->
-                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items)
+                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfDownload("Exam_Routine_${className.replace(" ", "_")}.pdf", bytes, chooseLoc)
                                     },
                                     onPrintRoutinePdf = { className: String, items: List<ExamRoutineItem> ->
-                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items)
+                                        val bytes = PdfDocumentManager.generateExamRoutinePdf(context, className, items, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfPrint("Exam_Routine_$className", bytes)
                                     },
                                     onDownloadSyllabusPdf = { className: String, subject: String, items: List<SyllabusItem>, chooseLoc: Boolean ->
-                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items)
+                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfDownload("Syllabus_${className.replace(" ", "_")}_${subject.replace(" ", "_")}.pdf", bytes, chooseLoc)
                                     },
                                     onPrintSyllabusPdf = { className: String, subject: String, items: List<SyllabusItem> ->
-                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items)
+                                        val bytes = PdfDocumentManager.generateSyllabusPdf(context, className, subject, items, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfPrint("Syllabus_${className}_$subject", bytes)
                                     },
                                     onDownloadResultPdf = { result: StudentResultItem, chooseLoc: Boolean ->
-                                        val bytes = PdfDocumentManager.generateResultPdf(context, result)
+                                        val bytes = PdfDocumentManager.generateResultPdf(context, result, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfDownload("Result_${result.studentId}_${result.roll}.pdf", bytes, chooseLoc)
                                     },
                                     onPrintResultPdf = { result: StudentResultItem ->
-                                        val bytes = PdfDocumentManager.generateResultPdf(context, result)
+                                        val bytes = PdfDocumentManager.generateResultPdf(context, result, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfPrint("Result_${result.studentId}", bytes)
                                     },
                                     onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },
@@ -482,11 +521,11 @@ fun SchoolPortalApp(
                                     onOpenModal = { viewModel.openModal(it) },
                                     onToggleClub = { viewModel.toggleClubMembership(it) },
                                     onDownloadAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem>, chooseLoc: Boolean ->
-                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfDownload("AdmitCard_${card.studentId}_${card.roll}.pdf", bytes, chooseLoc)
                                     },
                                     onPrintAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem> ->
-                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                                        val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines, uiState.schoolConfig, uiState.principalInfo)
                                         handlePdfPrint("AdmitCard_${card.studentId}", bytes)
                                     },
                                     onShowMessage = { showToastMessage(it) }
@@ -537,13 +576,18 @@ fun SchoolPortalApp(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        onPickSchoolLogo = {
+                            schoolLogoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
                         onDialPhone = { dialPhone(it) },
                         onDownloadAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem>, chooseLoc: Boolean ->
-                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines, uiState.schoolConfig, uiState.principalInfo)
                             handlePdfDownload("AdmitCard_${card.studentId}_${card.roll}.pdf", bytes, chooseLoc)
                         },
                         onPrintAdmitCardPdf = { card: AdmitCardItem, routines: List<ExamRoutineItem> ->
-                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines)
+                            val bytes = PdfDocumentManager.generateAdmitCardPdf(context, card, routines, uiState.schoolConfig, uiState.principalInfo)
                             handlePdfPrint("AdmitCard_${card.studentId}", bytes)
                         },
                         onDownloadPortalPdf = { preview -> downloadPortalPreviewPdf(preview) },

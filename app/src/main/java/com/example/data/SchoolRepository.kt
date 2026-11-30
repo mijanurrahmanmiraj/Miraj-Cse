@@ -38,8 +38,8 @@ class SchoolRepository {
                 displayNameBn = "মিজানুর রহমান (মাস্টার অ্যাডমিন)",
                 displayNameEn = "Mijanur Rahman (Master Admin)",
                 role = UserRole.MASTER_ADMIN,
-                saltHex = "526bbd97894c6df4a73d859a42f7a2ee",
-                passwordHashHex = "31da7b8fe38c96db17ecbcc8958d716d5efda45bb455997ada731aaf18ec13e1",
+                saltHex = "faf4e6bba9e3939f5173e3ef7e5c86d4",
+                passwordHashHex = "06dc2f5696889a5bb2b5c1851fec7534e1ac08d7f9e8de75ae1050f837441bbe",
                 email = "mijanurrahmanmiraj2006@gmail.com",
                 phone = "+880 1711-002233"
             ),
@@ -693,6 +693,16 @@ class SchoolRepository {
             return Result.failure(SecurityException("Only Master Admin can inspect audit logs"))
         }
         return Result.success(auditLogs.toList())
+    }
+
+    fun recordMasterAudit(actorUid: String?, action: String, target: String): Result<Unit> {
+        val actor = actorUid?.let { uid -> accounts.find { it.uid == uid } }
+            ?: return Result.failure(SecurityException("Authentication required"))
+        if (actor.role != UserRole.MASTER_ADMIN) {
+            return Result.failure(SecurityException("Only Master Admin can log institutional configuration changes"))
+        }
+        logAction(actor.userId, actor.role.name, action, target)
+        return Result.success(Unit)
     }
 
     // ==================== AUTHORIZATION HELPERS ====================

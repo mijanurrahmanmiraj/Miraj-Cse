@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.*
 import com.example.ui.theme.LocalPortalColors
@@ -85,21 +86,31 @@ fun PortalTopHeader(
                 }
 
                 // School emblem/logo
-                Image(
-                    painter = painterResource(id = R.drawable.img_school_icon_fg),
-                    contentDescription = if (isBn) "স্কুল লোগো" else "School emblem",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, ext.cardBorder, CircleShape)
-                )
+                val logoModifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .border(1.5.dp, ext.cardBorder, CircleShape)
+                if (!uiState.schoolConfig.customLogoUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = uiState.schoolConfig.customLogoUri,
+                        contentDescription = if (isBn) "স্কুল লোগো" else "School emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = logoModifier
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_school_icon_fg),
+                        contentDescription = if (isBn) "স্কুল লোগো" else "School emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = logoModifier
+                    )
+                }
 
                 Spacer(modifier = Modifier.width(8.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isBn) "মোগলবাসা স্কুল" else "Mogolbasa School",
+                        text = if (isBn) uiState.schoolConfig.schoolShortNameBn else uiState.schoolConfig.schoolShortNameEn,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -351,12 +362,13 @@ fun PortalTopHeader(
 
                 PortalMode.entries.forEach { mode ->
                     val selected = uiState.portalMode == mode
+                    val isLockedMode = (mode == PortalMode.ADMIN || mode == PortalMode.TEACHER) && !uiState.isStaffOrAdmin
                     val bgColor by animateColorAsState(
                         targetValue = if (selected) ext.navyAction else ext.subtleSurface,
                         label = "mode_bg"
                     )
                     val textColor by animateColorAsState(
-                        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        targetValue = if (selected) Color.White else if (isLockedMode) ext.mutedText else MaterialTheme.colorScheme.onSurfaceVariant,
                         label = "mode_fg"
                     )
                     Surface(
@@ -372,10 +384,19 @@ fun PortalTopHeader(
                             .clickable { onSelectPortalMode(mode) }
                             .testTag("portal_mode_${mode.name.lowercase()}")
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier.padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (isLockedMode) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = if (isBn) "লক করা" else "Locked",
+                                    tint = textColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                             Text(
                                 text = if (isBn) mode.labelBn else mode.labelEn,
                                 style = MaterialTheme.typography.labelMedium,
@@ -563,7 +584,7 @@ fun PortalNavigationDrawerContent(
                                 text = if (loggedUser != null) {
                                     if (isBn) loggedUser.displayNameBn else loggedUser.displayNameEn
                                 } else {
-                                    if (isBn) "মোগলবাসা স্কুল পোর্টাল" else "Mogolbasa School Portal"
+                                    if (isBn) "${uiState.schoolConfig.schoolShortNameBn} পোর্টাল" else "${uiState.schoolConfig.schoolShortNameEn} Portal"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
@@ -738,6 +759,16 @@ fun PortalNavigationDrawerContent(
 
             if (uiState.isMasterAdmin) {
                 NavigationDrawerItem(
+                    label = { Text(if (isBn) "যেকোনো স্কুল সেটআপ (হোয়াইট-লেবেল)" else "Any School Setup (White-Label)") },
+                    selected = false,
+                    onClick = {
+                        onCloseDrawer()
+                        onOpenModal(ActiveModal.SCHOOL_SETUP)
+                    },
+                    icon = { Icon(Icons.Rounded.Domain, contentDescription = null) },
+                    modifier = Modifier.height(48.dp)
+                )
+                NavigationDrawerItem(
                     label = { Text(if (isBn) "নিরাপত্তা অনুরোধ (${uiState.pendingSecurityRequestCount})" else "Security Requests (${uiState.pendingSecurityRequestCount})") },
                     selected = false,
                     onClick = {
@@ -818,7 +849,7 @@ fun PortalNavigationDrawerContent(
                 onClick = {
                     onCloseDrawer()
                     onShowMessage(
-                        if (isBn) "মোগলবাসা কিন্ডারগার্টেন ও গার্ডেন স্কুল পোর্টাল • $APP_VERSION" else "Mogolbasa Kindergarten & Garden School Portal • $APP_VERSION"
+                        if (isBn) "${uiState.schoolConfig.schoolFullNameBn} পোর্টাল • $APP_VERSION" else "${uiState.schoolConfig.schoolFullNameEn} Portal • $APP_VERSION"
                     )
                 },
                 icon = { Icon(Icons.Rounded.Info, contentDescription = null) },

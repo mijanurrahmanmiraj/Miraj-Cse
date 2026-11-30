@@ -4,10 +4,13 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.CloudSchoolConfigDto
 import com.example.data.FirestoreSyncRepository
 import com.example.data.PasswordHasher
 import com.example.data.SavedPortalRecordDto
+import com.example.data.SchoolConfigStore
 import com.example.data.SchoolRepository
+import com.example.data.SchoolWhiteLabelSnapshot
 import com.example.model.*
 import com.example.ui.theme.*
 import com.example.util.QrCodeHelper
@@ -54,6 +57,7 @@ data class PortalUiState(
     val cloudSavedRecords: List<SavedPortalRecordDto> = emptyList(),
     val cloudErrorMessage: String? = null,
     val authErrorMessage: String? = null,
+    val schoolConfig: SchoolProfileConfig = SchoolProfileConfig(),
     val heroInfo: HeroBannerInfo = HeroBannerInfo(),
     val stats: SchoolStats = SchoolStats(),
     val studentProfile: StudentProfileInfo = StudentProfileInfo(),
@@ -169,7 +173,8 @@ class PortalViewModel(
     val repository: SchoolRepository = SchoolRepository(),
     private val cloudSync: FirestoreSyncRepository? = null,
     val currentGoogleUid: String? = null,
-    val currentGoogleEmail: String? = null
+    val currentGoogleEmail: String? = null,
+    private val configStore: SchoolConfigStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PortalUiState(googleUserEmail = currentGoogleEmail))
@@ -303,6 +308,18 @@ class PortalViewModel(
     private var cloudSyncJob: Job? = null
 
     init {
+        configStore?.loadSnapshot()?.let { snap ->
+            _uiState.update {
+                it.copy(
+                    schoolConfig = snap.schoolConfig,
+                    heroInfo = snap.heroInfo,
+                    stats = snap.stats,
+                    principalInfo = snap.principalInfo,
+                    contactInfo = snap.contactInfo,
+                    smsGatewayConfig = snap.smsGatewayConfig
+                )
+            }
+        }
         refreshFromRepository()
         activeGoogleUid?.takeIf { it.isNotBlank() }?.let { startCloudSyncIfAuthenticated(it) }
     }
@@ -428,7 +445,111 @@ class PortalViewModel(
                         _uiState.update { it.copy(bloodRequests = cloudItems) }
                     }
             }
+
+            launch {
+                sync.observeSchoolConfig()
+                    .catch { if (it is CancellationException) throw it }
+                    .collect { remoteCfg ->
+                        if (remoteCfg != null) {
+                            applyRemoteSchoolConfig(remoteCfg)
+                        }
+                    }
+            }
         }
+    }
+
+    private fun persistWhiteLabelSnapshot() {
+        val store = configStore ?: return
+        val s = _uiState.value
+        runCatching {
+            store.saveSnapshot(
+                SchoolWhiteLabelSnapshot(
+                    schoolConfig = s.schoolConfig,
+                    heroInfo = s.heroInfo,
+                    stats = s.stats,
+                    principalInfo = s.principalInfo,
+                    contactInfo = s.contactInfo,
+                    smsGatewayConfig = s.smsGatewayConfig
+                )
+            )
+        }
+    }
+
+    private fun syncSchoolConfigToCloud() {
+        val sync = cloudSync ?: return
+        if (activeGoogleUid.isNullOrBlank()) return
+        val s = _uiState.value
+        viewModelScope.launch {
+            sync.upsertSchoolConfig(
+                schoolConfig = s.schoolConfig,
+                heroInfo = s.heroInfo,
+                principalInfo = s.principalInfo,
+                contactInfo = s.contactInfo,
+                smsSenderId = s.smsGatewayConfig.senderId
+            )
+        }
+    }
+
+    private fun applyRemoteSchoolConfig(remote: CloudSchoolConfigDto) {
+        _uiState.update { state ->
+            val nextShortBn = remote.schoolShortNameBn.ifBlank { state.schoolConfig.schoolShortNameBn }
+            val nextShortEn = remote.schoolShortNameEn.ifBlank { state.schoolConfig.schoolShortNameEn }
+            val nextConfig = state.schoolConfig.copy(
+                schoolShortNameBn = nextShortBn,
+                schoolShortNameEn = nextShortEn,
+                schoolFullNameBn = remote.schoolFullNameBn.ifBlank { state.schoolConfig.schoolFullNameBn },
+                schoolFullNameEn = remote.schoolFullNameEn.ifBlank { state.schoolConfig.schoolFullNameEn },
+                schoolCodePrefix = remote.schoolCodePrefix.ifBlank { state.schoolConfig.schoolCodePrefix },
+                locationShortBn = remote.locationShortBn.ifBlank { state.schoolConfig.locationShortBn },
+                locationShortEn = remote.locationShortEn.ifBlank { state.schoolConfig.locationShortEn },
+                eiinNumber = remote.eiinNumber.ifBlank { state.schoolConfig.eiinNumber },
+                establishedYear = remote.establishedYear.ifBlank { state.schoolConfig.establishedYear },
+                bkashNumber = remote.bkashNumber.ifBlank { state.schoolConfig.bkashNumber },
+                nagadNumber = remote.nagadNumber.ifBlank { state.schoolConfig.nagadNumber },
+                rocketNumber = remote.rocketNumber.ifBlank { state.schoolConfig.rocketNumber }
+            )
+            val nextHero = state.heroInfo.copy(
+                statusBadgeBn = remote.heroBadgeBn.ifBlank { state.heroInfo.statusBadgeBn },
+                statusBadgeEn = remote.heroBadgeEn.ifBlank { state.heroInfo.statusBadgeEn },
+                titleBn = remote.heroTitleBn.ifBlank { state.heroInfo.titleBn },
+                titleEn = remote.heroTitleEn.ifBlank { state.heroInfo.titleEn },
+                taglineBn = remote.heroTaglineBn.ifBlank { state.heroInfo.taglineBn },
+                taglineEn = remote.heroTaglineEn.ifBlank { state.heroInfo.taglineEn }
+            )
+            val nextPrincipal = state.principalInfo.copy(
+                nameBn = remote.principalNameBn.ifBlank { state.principalInfo.nameBn },
+                nameEn = remote.principalNameEn.ifBlank { state.principalInfo.nameEn },
+                designationBn = remote.principalDesignationBn.ifBlank { state.principalInfo.designationBn },
+                designationEn = remote.principalDesignationEn.ifBlank { state.principalInfo.designationEn },
+                quoteBn = remote.principalQuoteBn.ifBlank { state.principalInfo.quoteBn },
+                quoteEn = remote.principalQuoteEn.ifBlank { state.principalInfo.quoteEn }
+            )
+            val nextContact = state.contactInfo.copy(
+                addressBn = remote.addressBn.ifBlank { state.contactInfo.addressBn },
+                addressEn = remote.addressEn.ifBlank { state.contactInfo.addressEn },
+                officePhone = remote.officePhone.ifBlank { state.contactInfo.officePhone },
+                hotline = remote.hotline.ifBlank { state.contactInfo.hotline },
+                emergencyHelpline = remote.emergencyHelpline.ifBlank { state.contactInfo.emergencyHelpline },
+                email = remote.email.ifBlank { state.contactInfo.email },
+                hoursBn = remote.hoursBn.ifBlank { state.contactInfo.hoursBn },
+                hoursEn = remote.hoursEn.ifBlank { state.contactInfo.hoursEn }
+            )
+            val nextSms = state.smsGatewayConfig.copy(
+                senderId = remote.smsSenderId.ifBlank { "${nextConfig.safeCodePrefix}-SCHOOL" },
+                templateAbsentBn = "প্রিয় অভিভাবক, আজ {date} তারিখে {name} ({class}, রোল {roll}) স্কুলে অনুপস্থিত রয়েছে। — $nextShortBn",
+                templateAbsentEn = "Dear Parent, {name} ({class}, Roll {roll}) is ABSENT today ({date}). Please contact $nextShortEn if needed.",
+                templatePresentBn = "প্রিয় অভিভাবক, {name} ({class}, রোল {roll}) আজ {date} তারিখে {time}-এ নিরাপদে স্কুলে উপস্থিত হয়েছে। — $nextShortBn",
+                templatePresentEn = "Dear Parent, {name} ({class}, Roll {roll}) arrived safely at $nextShortEn at {time} on {date}."
+            )
+            state.copy(
+                schoolConfig = nextConfig,
+                heroInfo = nextHero,
+                principalInfo = nextPrincipal,
+                contactInfo = nextContact,
+                smsGatewayConfig = nextSms
+            )
+        }
+        persistWhiteLabelSnapshot()
     }
 
     fun refreshFromRepository() {
@@ -437,12 +558,20 @@ class PortalViewModel(
         val classFilter = refreshedUser?.takeIf { it.role == UserRole.STUDENT }?.className
             ?: _uiState.value.selectedClassFilter
 
+        val rawProfile = repository.getStudentProfileForSession(currentUid) ?: StudentProfileInfo()
+        val activePrefix = _uiState.value.schoolConfig.safeCodePrefix
+        val adjustedProfile = if (rawProfile.studentId.startsWith("MKGS-") && activePrefix != "MKGS") {
+            rawProfile.copy(studentId = "$activePrefix-${rawProfile.studentId.removePrefix("MKGS-")}")
+        } else {
+            rawProfile
+        }
+
         _uiState.update { state ->
             state.copy(
                 currentUser = refreshedUser,
                 teachers = repository.getTeachers(),
                 studentsDirectory = repository.getVisibleStudents(currentUid),
-                studentProfile = repository.getStudentProfileForSession(currentUid) ?: StudentProfileInfo(),
+                studentProfile = adjustedProfile,
                 examRoutines = repository.getVisibleRoutines(currentUid),
                 syllabi = repository.getVisibleSyllabi(currentUid),
                 studentResults = repository.getVisibleResults(currentUid),
@@ -548,7 +677,9 @@ class PortalViewModel(
             _uiState.update { it.copy(authErrorMessage = msg) }
             return Result.failure(err)
         }
-        if (account.role != expectedRole) {
+        val panelAuthorized = account.role != UserRole.STUDENT &&
+            (account.role == UserRole.MASTER_ADMIN || account.role == expectedRole)
+        if (!panelAuthorized) {
             val msg = if (_uiState.value.isBangla) {
                 "নির্বাচিত প্যানেলের জন্য আপনার ইউজার আইডি বা পাসওয়ার্ড সঠিক নয়।"
             } else {
@@ -930,8 +1061,18 @@ class PortalViewModel(
         _uiState.update { it.copy(isControlMode = !it.isControlMode) }
     }
 
-    fun selectPortalMode(mode: PortalMode) {
+    fun selectPortalMode(mode: PortalMode): Result<Unit> {
+        val state = _uiState.value
+        if ((mode == PortalMode.ADMIN || mode == PortalMode.TEACHER) && !state.isStaffOrAdmin) {
+            val msg = if (state.isBangla) {
+                "অ্যাডমিন বা শিক্ষক পোর্টাল মোড ব্যবহারের জন্য অনুমোদিত লগইন প্রয়োজন।"
+            } else {
+                "Authorized Admin or Teacher login is required for this portal mode."
+            }
+            return Result.failure(SecurityException(msg))
+        }
         _uiState.update { it.copy(portalMode = mode) }
+        return Result.success(Unit)
     }
 
     fun selectBottomTab(tab: BottomTab) {
@@ -983,7 +1124,8 @@ class PortalViewModel(
         val masterAdminOnly = setOf(
             ActiveModal.SECURITY_REQUESTS,
             ActiveModal.USER_MANAGEMENT,
-            ActiveModal.AUDIT_LOG
+            ActiveModal.AUDIT_LOG,
+            ActiveModal.SCHOOL_SETUP
         )
         if (modal in masterAdminOnly && !_uiState.value.isMasterAdmin) {
             _uiState.update { it.copy(activeModal = ActiveModal.LOGIN, authErrorMessage = null) }
@@ -1094,6 +1236,8 @@ class PortalViewModel(
                 activeModal = ActiveModal.NONE
             )
         }
+        persistWhiteLabelSnapshot()
+        if (_uiState.value.isMasterAdmin) syncSchoolConfigToCloud()
         return Result.success(Unit)
     }
 
@@ -1113,6 +1257,7 @@ class PortalViewModel(
                 activeModal = ActiveModal.NONE
             )
         }
+        persistWhiteLabelSnapshot()
         return Result.success(Unit)
     }
 
@@ -1130,6 +1275,8 @@ class PortalViewModel(
                 activeModal = ActiveModal.NONE
             )
         }
+        persistWhiteLabelSnapshot()
+        if (_uiState.value.isMasterAdmin) syncSchoolConfigToCloud()
         return Result.success(Unit)
     }
 
@@ -1140,6 +1287,7 @@ class PortalViewModel(
         _uiState.update { state ->
             state.copy(principalInfo = state.principalInfo.copy(customPhotoUri = uri))
         }
+        persistWhiteLabelSnapshot()
         return Result.success(Unit)
     }
 
@@ -1150,6 +1298,7 @@ class PortalViewModel(
         _uiState.update { state ->
             state.copy(heroInfo = state.heroInfo.copy(customBannerUri = uri))
         }
+        persistWhiteLabelSnapshot()
         return Result.success(Unit)
     }
 
@@ -1177,6 +1326,185 @@ class PortalViewModel(
                 activeModal = ActiveModal.NONE
             )
         }
+        persistWhiteLabelSnapshot()
+        if (_uiState.value.isMasterAdmin) syncSchoolConfigToCloud()
+        return Result.success(Unit)
+    }
+
+    fun updateSchoolLogoPhoto(uri: Uri?): Result<Unit> {
+        val state = _uiState.value
+        val actorUid = state.currentUser?.uid
+        if (!state.isMasterAdmin) {
+            return Result.failure(SecurityException("Only Master Admin can update the school logo"))
+        }
+        _uiState.update { current ->
+            current.copy(
+                schoolConfig = current.schoolConfig.copy(customLogoUri = uri?.toString())
+            )
+        }
+        repository.recordMasterAudit(actorUid, "SCHOOL_LOGO_UPDATE", uri?.toString() ?: "Reset to Default Emblem")
+        refreshFromRepository()
+        persistWhiteLabelSnapshot()
+        return Result.success(Unit)
+    }
+
+    fun updateSchoolConfig(
+        schoolShortNameBn: String,
+        schoolShortNameEn: String,
+        schoolFullNameBn: String,
+        schoolFullNameEn: String,
+        schoolCodePrefix: String,
+        locationShortBn: String = _uiState.value.schoolConfig.locationShortBn,
+        locationShortEn: String = _uiState.value.schoolConfig.locationShortEn,
+        eiinNumber: String = _uiState.value.schoolConfig.eiinNumber,
+        establishedYear: String = _uiState.value.schoolConfig.establishedYear,
+        bkashNumber: String = _uiState.value.schoolConfig.bkashNumber,
+        nagadNumber: String = _uiState.value.schoolConfig.nagadNumber,
+        rocketNumber: String = _uiState.value.schoolConfig.rocketNumber,
+        principalNameBn: String = _uiState.value.principalInfo.nameBn,
+        principalNameEn: String = _uiState.value.principalInfo.nameEn,
+        principalDesignationBn: String = _uiState.value.principalInfo.designationBn,
+        principalDesignationEn: String = _uiState.value.principalInfo.designationEn,
+        addressBn: String = _uiState.value.contactInfo.addressBn,
+        addressEn: String = _uiState.value.contactInfo.addressEn,
+        officePhone: String = _uiState.value.contactInfo.officePhone,
+        hotline: String = _uiState.value.contactInfo.hotline,
+        emergencyHelpline: String = _uiState.value.contactInfo.emergencyHelpline,
+        email: String = _uiState.value.contactInfo.email,
+        hoursBn: String = _uiState.value.contactInfo.hoursBn,
+        hoursEn: String = _uiState.value.contactInfo.hoursEn,
+        heroTaglineBn: String = _uiState.value.heroInfo.taglineBn,
+        heroTaglineEn: String = _uiState.value.heroInfo.taglineEn,
+        syncTemplatesAndBanner: Boolean = true
+    ): Result<Unit> {
+        val state = _uiState.value
+        val actorUid = state.currentUser?.uid
+        if (!state.isMasterAdmin) {
+            return Result.failure(
+                SecurityException("Only Master Admin can configure school identity and white-label settings.")
+            )
+        }
+        val cleanFullBn = schoolFullNameBn.trim()
+        val cleanFullEn = schoolFullNameEn.trim()
+        val cleanShortBn = schoolShortNameBn.trim()
+        val cleanShortEn = schoolShortNameEn.trim()
+        if (cleanFullBn.isEmpty() && cleanFullEn.isEmpty() && cleanShortBn.isEmpty() && cleanShortEn.isEmpty()) {
+            val msg = if (state.isBangla) "অনুগ্রহ করে স্কুলের নাম লিখুন।" else "School name cannot be blank."
+            return Result.failure(IllegalArgumentException(msg))
+        }
+
+        val resolvedFullEn = cleanFullEn.ifBlank { cleanShortEn.ifBlank { cleanFullBn } }
+        val resolvedFullBn = cleanFullBn.ifBlank { cleanShortBn.ifBlank { resolvedFullEn } }
+        val resolvedShortEn = cleanShortEn.ifBlank { resolvedFullEn.take(36) }
+        val resolvedShortBn = cleanShortBn.ifBlank { resolvedFullBn.take(36) }
+
+        val rawPrefix = schoolCodePrefix.trim().uppercase().filter { it.isLetterOrDigit() }
+        val derivedPrefix = rawPrefix.ifBlank {
+            resolvedFullEn.split(Regex("\\s+"))
+                .mapNotNull { part -> part.firstOrNull()?.takeIf { ch -> ch.isLetterOrDigit() } }
+                .joinToString("")
+                .uppercase()
+                .ifBlank { "SCH" }
+        }.take(10)
+
+        val oldPrefix = state.schoolConfig.safeCodePrefix
+        val nextConfig = state.schoolConfig.copy(
+            schoolShortNameBn = resolvedShortBn.take(80),
+            schoolShortNameEn = resolvedShortEn.take(80),
+            schoolFullNameBn = resolvedFullBn.take(160),
+            schoolFullNameEn = resolvedFullEn.take(160),
+            schoolCodePrefix = derivedPrefix,
+            locationShortBn = locationShortBn.trim().ifBlank { state.schoolConfig.locationShortBn }.take(80),
+            locationShortEn = locationShortEn.trim().ifBlank { state.schoolConfig.locationShortEn }.take(80),
+            eiinNumber = eiinNumber.trim().take(40),
+            establishedYear = establishedYear.trim().take(20),
+            bkashNumber = bkashNumber.trim().ifBlank { state.schoolConfig.bkashNumber }.take(30),
+            nagadNumber = nagadNumber.trim().ifBlank { state.schoolConfig.nagadNumber }.take(30),
+            rocketNumber = rocketNumber.trim().ifBlank { state.schoolConfig.rocketNumber }.take(30)
+        )
+
+        val nextPrincipalNameBn = principalNameBn.trim().ifBlank { state.principalInfo.nameBn }
+        val nextPrincipalNameEn = principalNameEn.trim().ifBlank { state.principalInfo.nameEn }
+        val nextPrincipalDesBn = principalDesignationBn.trim().ifBlank { state.principalInfo.designationBn }
+        val nextPrincipalDesEn = principalDesignationEn.trim().ifBlank { state.principalInfo.designationEn }
+
+        val nextPrincipal = if (syncTemplatesAndBanner) {
+            state.principalInfo.copy(
+                nameBn = nextPrincipalNameBn,
+                nameEn = nextPrincipalNameEn,
+                designationBn = nextPrincipalDesBn,
+                designationEn = nextPrincipalDesEn,
+                fullMessageBn = "প্রিয় শিক্ষার্থী, সম্মানিত অভিভাবক ও শুভানুধ্যায়ী,\n\n$resolvedFullBn-এ আপনাদের সকলকে জানাই আন্তরিক শুভেচ্ছা ও অভিনন্দন। গুণগত, আনন্দময় ও নৈতিক শিক্ষা নিশ্চিত করতে অভিজ্ঞ শিক্ষকমণ্ডলী ও ডিজিটাল পোর্টালের সমন্বয়ে আমরা প্রতিশ্রুতিবদ্ধ।\n\nএই স্মার্ট পোর্টালের মাধ্যমে ভর্তি আবেদন, পরীক্ষার রুটিন, ফলাফল, ফি বিবরণী ও জরুরি নোটিশ সহজেই জানা যাবে।",
+                fullMessageEn = "Dear Students, Respected Guardians, and Well-Wishers,\n\nWarmest greetings from $resolvedFullEn. We are dedicated to delivering high-quality, value-driven education supported by experienced faculty and modern digital learning.\n\nThrough this smart campus portal, students and parents can seamlessly access online admissions, exam routines, results, fee statements, and official notices."
+            )
+        } else {
+            state.principalInfo.copy(
+                nameBn = nextPrincipalNameBn,
+                nameEn = nextPrincipalNameEn,
+                designationBn = nextPrincipalDesBn,
+                designationEn = nextPrincipalDesEn
+            )
+        }
+
+        val nextContact = state.contactInfo.copy(
+            addressBn = addressBn.trim().ifBlank { state.contactInfo.addressBn },
+            addressEn = addressEn.trim().ifBlank { state.contactInfo.addressEn },
+            officePhone = officePhone.trim().ifBlank { state.contactInfo.officePhone },
+            hotline = hotline.trim().ifBlank { state.contactInfo.hotline },
+            emergencyHelpline = emergencyHelpline.trim().ifBlank { state.contactInfo.emergencyHelpline },
+            email = email.trim().ifBlank { state.contactInfo.email },
+            hoursBn = hoursBn.trim().ifBlank { state.contactInfo.hoursBn },
+            hoursEn = hoursEn.trim().ifBlank { state.contactInfo.hoursEn }
+        )
+
+        val nextHero = if (syncTemplatesAndBanner) {
+            state.heroInfo.copy(
+                titleBn = "স্বাগতম $resolvedFullBn",
+                titleEn = "Welcome to $resolvedFullEn",
+                taglineBn = heroTaglineBn.trim().ifBlank { state.heroInfo.taglineBn },
+                taglineEn = heroTaglineEn.trim().ifBlank { state.heroInfo.taglineEn }
+            )
+        } else {
+            state.heroInfo.copy(
+                taglineBn = heroTaglineBn.trim().ifBlank { state.heroInfo.taglineBn },
+                taglineEn = heroTaglineEn.trim().ifBlank { state.heroInfo.taglineEn }
+            )
+        }
+
+        val nextSms = if (syncTemplatesAndBanner) {
+            state.smsGatewayConfig.copy(
+                senderId = "${derivedPrefix}-SCHOOL",
+                templateAbsentBn = "প্রিয় অভিভাবক, আজ {date} তারিখে {name} ({class}, রোল {roll}) স্কুলে অনুপস্থিত রয়েছে। — $resolvedShortBn",
+                templateAbsentEn = "Dear Parent, {name} ({class}, Roll {roll}) is ABSENT today ({date}). Please contact $resolvedShortEn if needed.",
+                templatePresentBn = "প্রিয় অভিভাবক, {name} ({class}, রোল {roll}) আজ {date} তারিখে {time}-এ নিরাপদে স্কুলে উপস্থিত হয়েছে। — $resolvedShortBn",
+                templatePresentEn = "Dear Parent, {name} ({class}, Roll {roll}) arrived safely at $resolvedShortEn at {time} on {date}."
+            )
+        } else {
+            state.smsGatewayConfig
+        }
+
+        val updatedStudentId = if (state.studentProfile.studentId.startsWith("$oldPrefix-")) {
+            "$derivedPrefix-${state.studentProfile.studentId.removePrefix("$oldPrefix-")}"
+        } else {
+            state.studentProfile.studentId
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                schoolConfig = nextConfig,
+                heroInfo = nextHero,
+                principalInfo = nextPrincipal,
+                contactInfo = nextContact,
+                smsGatewayConfig = nextSms,
+                studentProfile = current.studentProfile.copy(studentId = updatedStudentId),
+                activeModal = ActiveModal.NONE
+            )
+        }
+
+        repository.recordMasterAudit(actorUid, "SCHOOL_CONFIG_UPDATE", "$resolvedFullEn ($derivedPrefix)")
+        refreshFromRepository()
+        persistWhiteLabelSnapshot()
+        syncSchoolConfigToCloud()
         return Result.success(Unit)
     }
 
@@ -1290,17 +1618,19 @@ class PortalViewModel(
 
         val user = state.currentUser
         if (user?.role == UserRole.STUDENT &&
-            (category == PortalCategory.RESULT || category == PortalCategory.ADMIT_CARD) &&
-            !user.roll.isNullOrBlank() &&
-            !user.roll.equals(roll, ignoreCase = true)
+            category in listOf(PortalCategory.RESULT, PortalCategory.ADMIT_CARD, PortalCategory.ATTENDANCE)
         ) {
-            val msg = if (state.isBangla) {
-                "শিক্ষার্থীরা শুধুমাত্র নিজ রোল (${user.roll}) অনুযায়ী ফলাফল ও প্রবেশপত্র দেখতে পারবেন।"
-            } else {
-                "Access restricted: Students can only view Result / Admit Card for their own Roll (${user.roll})."
+            val rollMismatch = !user.roll.isNullOrBlank() && !user.roll.equals(roll, ignoreCase = true)
+            val classMismatch = !user.className.isNullOrBlank() && !user.className.equals(cls, ignoreCase = true)
+            if (rollMismatch || classMismatch) {
+                val msg = if (state.isBangla) {
+                    "শিক্ষার্থীরা শুধুমাত্র নিজ শ্রেণি (${user.className ?: "-"}) ও রোল (${user.roll ?: "-"}) অনুযায়ী তথ্য দেখতে পারবেন।"
+                } else {
+                    "Access restricted: Students can only view documents for their own Class (${user.className ?: "-"}) and Roll (${user.roll ?: "-"})."
+                }
+                _uiState.update { it.copy(portalSearchError = msg, portalPreview = null) }
+                return Result.failure(SecurityException(msg))
             }
-            _uiState.update { it.copy(portalSearchError = msg, portalPreview = null) }
-            return Result.failure(SecurityException(msg))
         }
 
         val preview = buildPortalPreviewRecord(
@@ -1328,7 +1658,8 @@ class PortalViewModel(
         }
         val studentNameBn = dirStudent?.nameBn ?: "শিক্ষার্থী (রোল $roll)"
         val studentNameEn = dirStudent?.nameEn ?: "Student (Roll $roll)"
-        val studentId = dirStudent?.studentId ?: "MKGS-2026-${className.filter { it.isDigit() }.ifBlank { "KG" }}-$roll"
+        val studentId = dirStudent?.studentId
+            ?: "${state.schoolConfig.safeCodePrefix}-2026-${className.filter { it.isDigit() }.ifBlank { "KG" }}-$roll"
         val classGroupLabel = if (groupName != null) "$className • $groupName" else className
         val seed = (roll.hashCode() and 0x7FFF) + className.length * 7
 
@@ -1372,7 +1703,7 @@ class PortalViewModel(
                 val matchedCard = state.admitCards.find {
                     it.roll.equals(roll, ignoreCase = true) && it.className.equals(className, ignoreCase = true)
                 }
-                val center = matchedCard?.examCenterEn ?: "Mogolbasa Kindergarten & Garden School (Main Campus)"
+                val center = matchedCard?.examCenterEn ?: "${state.schoolConfig.schoolFullNameEn} (Main Campus)"
                 val examDates = matchedCard?.examDateRange ?: "01 Dec 2026 – 10 Dec 2026"
                 val seatRoom = "Building A, Room ${101 + (seed % 6)}, Seat ${(roll.toIntOrNull() ?: 12)}"
                 PortalPreviewRecord(
@@ -1604,8 +1935,8 @@ class PortalViewModel(
                         tableHeadersEn = listOf("Subject", "Marks", "Grade", "GPA"),
                         tableHeadersBn = listOf("বিষয়", "নম্বর", "গ্রেড", "জিপিএ"),
                         tableRows = rows,
-                        footerNoteEn = "Published by Examination Control Board, Mogolbasa Kindergarten & Garden School.",
-                        footerNoteBn = "পরীক্ষা নিয়ন্ত্রণ বোর্ড, মোগলবাসা কিন্ডারগার্টেন গার্ডেন স্কুল কর্তৃক প্রকাশিত।"
+                        footerNoteEn = "Published by Examination Control Board, ${state.schoolConfig.schoolFullNameEn}.",
+                        footerNoteBn = "পরীক্ষা নিয়ন্ত্রণ বোর্ড, ${state.schoolConfig.schoolFullNameBn} কর্তৃক প্রকাশিত।"
                     )
                 }
             }
@@ -1633,7 +1964,7 @@ class PortalViewModel(
                     metrics = listOf(
                         PortalPreviewMetric("Blood Group", "রক্তের গ্রুপ", bloodGroup),
                         PortalPreviewMetric("Active Donors", "সক্রিয় ডোনার", "${state.bloodDonors.count { it.available }}"),
-                        PortalPreviewMetric("Helpline", "হেল্পলাইন", "+880 1711-002233")
+                        PortalPreviewMetric("Helpline", "হেল্পলাইন", state.contactInfo.officePhone)
                     ),
                     tableHeadersEn = listOf("Donor Name", "Group", "Area", "Status"),
                     tableHeadersBn = listOf("রক্তদাতার নাম", "গ্রুপ", "এলাকা", "অবস্থা"),
@@ -1717,6 +2048,15 @@ class PortalViewModel(
 
     fun confirmMobileFeePayment(trxIdInput: String): Result<FeePaymentReceipt> {
         val state = _uiState.value
+        if (!state.canEditWebsiteAndFinancials) {
+            val msg = if (state.isBangla) {
+                "শুধুমাত্র মাস্টার অ্যাডমিন বা পরিচালক ফি পেমেন্ট নিশ্চিত ও রসিদ অনুমোদন করতে পারবেন।"
+            } else {
+                "Only Master Admin or Director can confirm fee payments and issue receipts."
+            }
+            _uiState.update { it.copy(feePaymentError = msg) }
+            return Result.failure(SecurityException(msg))
+        }
         val studentInput = state.feeRollOrNameInput.trim()
         if (studentInput.isEmpty()) {
             val msg = if (state.isBangla) {
@@ -1749,7 +2089,7 @@ class PortalViewModel(
         }
 
         val total = selectedFees.sumOf { it.amountBdt }
-        val receiptNo = "MKGS-RCP-${(100000..999999).random()}"
+        val receiptNo = "${state.schoolConfig.safeCodePrefix}-RCP-${(100000..999999).random()}"
         val timestamp = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.ENGLISH)
             .format(java.util.Date())
         val receipt = FeePaymentReceipt(
@@ -1777,7 +2117,7 @@ class PortalViewModel(
                 sync.addSavedRecord(
                     userId = uid,
                     title = "Fee Receipt $receiptNo (৳$total)",
-                    category = "FEE_PAYMENT",
+                    category = "NOTE",
                     details = "${receipt.paymentMethod.labelEn} TrxID: $cleanTrx • ${receipt.className} • $studentInput",
                     className = receipt.className
                 )
@@ -1814,24 +2154,28 @@ class PortalViewModel(
             state.copy(studentProfile = state.studentProfile.copy(isBloodDonorConsented = consented))
         }
         val profile = _uiState.value.studentProfile
+        val defaultArea = _uiState.value.schoolConfig.locationShortBn.ifBlank { "মেইন ক্যাম্পাস" }
         if (consented && profile.emergencyPhone.isNotBlank()) {
             registerBloodDonor(
                 name = profile.nameBn,
                 bloodGroup = profile.bloodGroup,
                 phone = profile.emergencyPhone,
-                area = "মোগলবাসা ক্যাম্পাস"
+                area = defaultArea
             )
         }
         return Result.success(Unit)
     }
 
     fun registerBloodDonor(name: String, bloodGroup: String, phone: String, area: String): Result<Unit> {
-        if (!_uiState.value.canEditWebsiteAndFinancials) {
+        val state = _uiState.value
+        if (!state.canEditWebsiteAndFinancials) {
             return Result.failure(SecurityException("Only Master Admin or Director can add blood donors"))
         }
         if (name.isBlank() || phone.isBlank()) {
             return Result.failure(IllegalArgumentException("Name and phone are required"))
         }
+        val locBn = state.schoolConfig.locationShortBn.ifBlank { "মেইন" }
+        val locEn = state.schoolConfig.locationShortEn.ifBlank { "Main" }
         val newDonor = BloodDonorItem(
             id = "donor_${System.currentTimeMillis()}",
             nameBn = name.trim(),
@@ -1839,15 +2183,15 @@ class PortalViewModel(
             bloodGroup = bloodGroup.takeIf { it in BLOOD_GROUPS } ?: "A+",
             roleBn = "নিবন্ধিত স্বেচ্ছাসেবী",
             roleEn = "Registered Volunteer",
-            areaBn = area.ifBlank { "মোগলবাসা ক্যাম্পাস" },
-            areaEn = area.ifBlank { "Mogolbasa Campus" },
+            areaBn = area.ifBlank { "$locBn ক্যাম্পাস" },
+            areaEn = area.ifBlank { "$locEn Campus" },
             phone = phone.trim(),
             available = true,
             consented = true,
             verified = false
         )
-        _uiState.update { state ->
-            state.copy(bloodDonors = listOf(newDonor) + state.bloodDonors)
+        _uiState.update { current ->
+            current.copy(bloodDonors = listOf(newDonor) + current.bloodDonors)
         }
         if (cloudSync != null && !activeGoogleUid.isNullOrBlank()) {
             viewModelScope.launch { cloudSync.upsertBloodDonor(newDonor) }
@@ -1863,18 +2207,20 @@ class PortalViewModel(
         contactPhone: String,
         urgency: String
     ): Result<Unit> {
-        if (!_uiState.value.canEditWebsiteAndFinancials) {
+        val state = _uiState.value
+        if (!state.canEditWebsiteAndFinancials) {
             return Result.failure(SecurityException("Only Master Admin or Director can post blood requests"))
         }
         if (patientName.isBlank() || contactPhone.isBlank()) {
             return Result.failure(IllegalArgumentException("Patient name and phone are required"))
         }
+        val locEn = state.schoolConfig.locationShortEn.ifBlank { "Main Campus" }
         val req = BloodRequestItem(
             id = "breq_${System.currentTimeMillis()}",
             patientName = patientName.trim(),
             bloodGroup = bloodGroup.takeIf { it in BLOOD_GROUPS } ?: "A+",
             unitsNeeded = unitsNeeded.ifBlank { "1 Bag" },
-            area = hospitalOrArea.ifBlank { "Mogolbasa / Kurigram" },
+            area = hospitalOrArea.ifBlank { "$locEn / Campus" },
             contactPhone = contactPhone.trim(),
             urgency = urgency.ifBlank { "Urgent" },
             createdAt = "Just now",
@@ -2190,6 +2536,8 @@ class PortalViewModel(
             )
         }
         _uiState.update { it.copy(smsGatewayConfig = config.copy(webhookUrl = cleanUrl)) }
+        persistWhiteLabelSnapshot()
+        if (_uiState.value.isMasterAdmin) syncSchoolConfigToCloud()
         return Result.success(Unit)
     }
 
@@ -2252,16 +2600,18 @@ class PortalViewModel(
             buildFormattedParentSms(targets.first(), targetType, useBangla)
         } else {
             val dateStr = state.qrAttendanceDateIso
+            val shortBn = state.schoolConfig.schoolShortNameBn
+            val shortEn = state.schoolConfig.schoolShortNameEn
             when (targetType) {
                 QrAttendanceStatus.ABSENT -> if (useBangla) {
-                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান মোগলবাসা স্কুলে অনুপস্থিত রয়েছে। প্রয়োজনে শ্রেণি শিক্ষকের সাথে যোগাযোগ করুন।"
+                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান $shortBn-এ অনুপস্থিত রয়েছে। প্রয়োজনে শ্রেণি শিক্ষকের সাথে যোগাযোগ করুন।"
                 } else {
-                    "Dear Parent, your child is marked ABSENT at Mogolbasa School today ($dateStr). Please contact the class teacher if needed."
+                    "Dear Parent, your child is marked ABSENT at $shortEn today ($dateStr). Please contact the class teacher if needed."
                 }
                 QrAttendanceStatus.PRESENT -> if (useBangla) {
-                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান নিরাপদে মোগলবাসা স্কুলে উপস্থিত হয়েছে।"
+                    "প্রিয় অভিভাবক, আজ $dateStr তারিখে আপনার সন্তান নিরাপদে $shortBn-এ উপস্থিত হয়েছে।"
                 } else {
-                    "Dear Parent, your child arrived safely at Mogolbasa School today ($dateStr)."
+                    "Dear Parent, your child arrived safely at $shortEn today ($dateStr)."
                 }
             }
         }
@@ -2383,7 +2733,7 @@ class PortalViewModel(
             val payload = JSONObject().apply {
                 put("to", student.emergencyPhone.trim())
                 put("message", message)
-                put("senderId", senderId.ifBlank { "MKGS-SCHOOL" })
+                put("senderId", senderId.ifBlank { "${_uiState.value.schoolConfig.safeCodePrefix}-SCHOOL" })
                 put("studentId", student.studentId)
                 put("status", targetType.labelEn)
             }.toString()
@@ -2458,11 +2808,11 @@ private fun defaultNotices() = listOf(
 )
 
 private fun defaultBloodDonors() = listOf(
-    BloodDonorItem("b1", "তাহমিদুর রহমান", "Tahmidur Rahman", "A+", "শিক্ষার্থী (১০ম শ্রেণি)", "Student (Class 10)", "মোগলবাসা সদর", "Mogolbasa Sadar", "+880 1712-448890", true),
+    BloodDonorItem("b1", "তাহমিদুর রহমান", "Tahmidur Rahman", "A+", "শিক্ষার্থী (১০ম শ্রেণি)", "Student (Class 10)", "মেইন ক্যাম্পাস", "Main Campus", "+880 1712-448890", true),
     BloodDonorItem("b2", "তানভীর আহমেদ", "Tanvir Ahmed", "O+", "সহকারী শিক্ষক (আইসিটি)", "Asst. Teacher (ICT)", "ক্যাম্পাস কোয়ার্টার", "Campus Quarter", "+880 1715-990011", true),
-    BloodDonorItem("b3", "মো: রফিকুল ইসলাম", "Md. Rafiqul Islam", "B+", "সিনিয়র শিক্ষক (গণিত)", "Senior Teacher (Math)", "মোগলবাসা বাজার", "Mogolbasa Bazar", "+880 1713-556677", true),
+    BloodDonorItem("b3", "মো: রফিকুল ইসলাম", "Md. Rafiqul Islam", "B+", "সিনিয়র শিক্ষক (গণিত)", "Senior Teacher (Math)", "বাজার রোড", "Bazar Road", "+880 1713-556677", true),
     BloodDonorItem("b4", "মাহমুদুল হাসান", "Mahmudul Hasan", "AB+", "প্রাক্তন শিক্ষার্থী", "Alumni Member", "কলেজ মোড়", "College More", "+880 1819-456789", true),
-    BloodDonorItem("b5", "সুমাইয়া খানম", "Sumaiya Khanam", "O-", "অভিভাবক প্রতিনিধি", "Guardian Representative", "কুড়িগ্রাম সদর", "Kurigram Sadar", "+880 1911-332211", true)
+    BloodDonorItem("b5", "সুমাইয়া খানম", "Sumaiya Khanam", "O-", "অভিভাবক প্রতিনিধি", "Guardian Representative", "সদর রোড", "Sadar Road", "+880 1911-332211", true)
 )
 
 private fun defaultAcademicEvents() = listOf(

@@ -457,3 +457,200 @@ test("Teachers admin-only write, Students owner isolation, Blood Donors & Reques
   await assertSucceeds(bobDb.collection("blood_requests").where("status", "==", "OPEN").get());
   await assertFails(bobDb.collection("blood_requests").doc("breq_1").delete());
 });
+
+test("Non-admins cannot set ADMIN/TEACHER portalMode and results/admit_cards enforce strict owner isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@school.edu",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@school.edu",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastTime(10000);
+
+  // Regular user cannot create or update profile with ADMIN or TEACHER portalMode
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      portalMode: "ADMIN",
+      preferredLanguage: "BN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      portalMode: "TEACHER",
+      preferredLanguage: "BN",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Admin creates a published result and admit card owned by ADMIN_UID (not Bob)
+  await assertSucceeds(
+    adminDb.collection("results").doc("res_104").set({
+      ownerId: ADMIN_UID,
+      studentId: "MKGS-2026-104",
+      studentNameBn: "তাহমিদুর",
+      studentNameEn: "Tahmidur",
+      roll: "104",
+      className: "Class 10",
+      section: "Section A",
+      examName: "Annual 2026",
+      subjectMarksJson: "[]",
+      totalMarks: 450,
+      totalFullMarks: 500,
+      gpa: "5.00",
+      grade: "A+",
+      position: "1st",
+      remarksBn: "ভালো",
+      remarksEn: "Good",
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admit_cards").doc("ac_104").set({
+      ownerId: ADMIN_UID,
+      studentId: "MKGS-2026-104",
+      studentNameBn: "তাহমিদুর",
+      studentNameEn: "Tahmidur",
+      className: "Class 10",
+      section: "Section A",
+      roll: "104",
+      examName: "Annual 2026",
+      examSession: "2026",
+      examDateRange: "01 Dec - 09 Dec",
+      examCenterEn: "Main Campus",
+      instructionsEn: "Bring ID",
+      published: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Another student (Bob) CANNOT read or list another student's result or admit card even when published == true
+  await assertFails(bobDb.collection("results").doc("res_104").get());
+  await assertFails(bobDb.collection("results").where("published", "==", true).get());
+  await assertFails(bobDb.collection("admit_cards").doc("ac_104").get());
+  await assertFails(bobDb.collection("admit_cards").where("published", "==", true).get());
+
+  // Non-admins cannot mutate results or admit_cards
+  await assertFails(bobDb.collection("results").doc("res_104").delete());
+  await assertFails(aliceDb.collection("admit_cards").doc("ac_104").delete());
+
+  // Admin can read both
+  await assertSucceeds(adminDb.collection("results").doc("res_104").get());
+  await assertSucceeds(adminDb.collection("admit_cards").doc("ac_104").get());
+});
+
+test("White-label school_config is readable by signed-in users and writable strictly by Master Admin", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const studentDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@school.edu",
+    email_verified: true,
+  }).firestore();
+  const directorUid = "director_uid_1";
+  const directorDb = testEnv.authenticatedContext(directorUid, {
+    email: "director@school.edu",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const ts = pastTime(10000);
+
+  // Register a DIRECTOR in /admins (not MASTER_ADMIN) to verify even Directors cannot overwrite white-label school_config
+  await assertSucceeds(
+    adminDb.collection("admins").doc(directorUid).set({
+      userId: directorUid,
+      email: "director@school.edu",
+      role: "DIRECTOR",
+      createdAt: ts,
+    })
+  );
+
+  const validConfigPayload = {
+    ownerId: ADMIN_UID,
+    schoolShortNameBn: "আইডিয়াল স্কুল",
+    schoolShortNameEn: "Ideal School",
+    schoolFullNameBn: "ঢাকা আইডিয়াল হাই স্কুল",
+    schoolFullNameEn: "Dhaka Ideal High School",
+    schoolCodePrefix: "DIHS",
+    locationShortBn: "ঢাকা",
+    locationShortEn: "Dhaka",
+    eiinNumber: "108555",
+    establishedYear: "1998",
+    bkashNumber: "01799-112233",
+    nagadNumber: "01899-445566",
+    rocketNumber: "01999-7788990",
+    heroTitleBn: "স্বাগতম ঢাকা আইডিয়াল হাই স্কুল",
+    heroTitleEn: "Welcome to Dhaka Ideal High School",
+    heroTaglineBn: "আধুনিক শিক্ষার ক্যাম্পাস",
+    heroTaglineEn: "Modern education campus",
+    heroBadgeBn: "স্বীকৃত শিক্ষা প্রতিষ্ঠান",
+    heroBadgeEn: "Accredited Institution",
+    principalNameBn: "ড. করিম উদ্দিন",
+    principalNameEn: "Dr. Karim Uddin",
+    principalDesignationBn: "প্রধান শিক্ষক",
+    principalDesignationEn: "Principal",
+    principalQuoteBn: "শিক্ষাই আলো",
+    principalQuoteEn: "Education is light",
+    addressBn: "মিরপুর, ঢাকা",
+    addressEn: "Mirpur, Dhaka",
+    officePhone: "+880 1799-000111",
+    hotline: "16222",
+    emergencyHelpline: "+880 1799-999111",
+    email: "info@dihs.edu.bd",
+    hoursBn: "রবি - বৃহঃ",
+    hoursEn: "Sun - Thu",
+    smsSenderId: "DIHS-SCHOOL",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  // Unauthenticated read blocked
+  await assertFails(unauthDb.collection("school_config").doc("institution").get());
+
+  // Student and non-Master-Admin Director cannot write /school_config
+  await assertFails(
+    studentDb.collection("school_config").doc("institution").set({ ...validConfigPayload, ownerId: ALICE_UID })
+  );
+  await assertFails(
+    directorDb.collection("school_config").doc("institution").set({ ...validConfigPayload, ownerId: directorUid })
+  );
+
+  // Master Admin creates /school_config/institution
+  await assertSucceeds(adminDb.collection("school_config").doc("institution").set(validConfigPayload));
+
+  // Signed-in users can read the institution config
+  await assertSucceeds(studentDb.collection("school_config").doc("institution").get());
+
+  // Non-Master-Admin Director cannot update it
+  await assertFails(
+    directorDb.collection("school_config").doc("institution").update({
+      schoolFullNameEn: "Tampered School",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Master Admin updates it cleanly
+  await assertSucceeds(
+    adminDb.collection("school_config").doc("institution").update({
+      schoolShortNameEn: "DIHS Portal",
+      updatedAt: pastTime(500),
+    })
+  );
+});
+

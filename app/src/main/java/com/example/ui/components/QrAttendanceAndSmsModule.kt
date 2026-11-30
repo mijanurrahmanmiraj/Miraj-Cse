@@ -451,11 +451,11 @@ fun SmartQrAttendanceSection(
                         message = if (isBn) "এই শ্রেণিতে কোনো শিক্ষার্থী পাওয়া যায়নি।" else "No students found in selected class filter."
                     )
                 } else {
-                    val qrPayload = remember(selectedStudent) {
-                        QrCodeHelper.encodeStudentQrPayload(selectedStudent)
+                    val qrPayload = remember(selectedStudent, uiState.schoolConfig.safeCodePrefix) {
+                        QrCodeHelper.encodeStudentQrPayload(selectedStudent, uiState.schoolConfig.safeCodePrefix)
                     }
-                    val qrBitmap = remember(qrPayload) {
-                        QrCodeHelper.generateQrBitmap(qrPayload, 380)
+                    val qrBitmap = remember(qrPayload, uiState.schoolConfig.safeCodePrefix) {
+                        QrCodeHelper.generateQrBitmap(qrPayload, 380, uiState.schoolConfig.safeCodePrefix)
                     }
                     val groupLabel = selectedStudent.resolvedGroupName()
                     val classDisplay = if (!groupLabel.isNullOrBlank()) {
@@ -484,7 +484,7 @@ fun SmartQrAttendanceSection(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "মোগলবাসা স্কুল • SMART ID",
+                                        text = "${if (isBn) uiState.schoolConfig.schoolShortNameBn else uiState.schoolConfig.schoolShortNameEn} • SMART ID",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = ext.emerald,
                                         fontWeight = FontWeight.Bold
@@ -860,6 +860,7 @@ fun SmartQrAttendanceSection(
                 if (showGatewayConfig) {
                     SmsGatewayConfigEditor(
                         config = uiState.smsGatewayConfig,
+                        defaultSenderId = "${uiState.schoolConfig.safeCodePrefix}-SCHOOL",
                         isBangla = isBn,
                         onSave = { updated ->
                             viewModel.updateSmsGatewayConfig(updated)
@@ -1005,6 +1006,7 @@ private fun AttendanceCountChip(
 @Composable
 private fun SmsGatewayConfigEditor(
     config: SmsGatewayConfig,
+    defaultSenderId: String,
     isBangla: Boolean,
     onSave: (SmsGatewayConfig) -> Unit
 ) {
@@ -1088,7 +1090,7 @@ private fun SmsGatewayConfigEditor(
                     SmsGatewayConfig(
                         webhookUrl = webhookUrl.trim(),
                         apiKey = apiKey.trim(),
-                        senderId = senderId.trim().ifBlank { "MKGS-SCHOOL" },
+                        senderId = senderId.trim().ifBlank { defaultSenderId },
                         templateAbsentBn = absBn,
                         templateAbsentEn = absEn,
                         templatePresentBn = presBn,

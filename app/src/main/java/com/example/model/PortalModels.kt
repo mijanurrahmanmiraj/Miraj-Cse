@@ -87,7 +87,8 @@ enum class ActiveModal {
     EMERGENCY_HELPDESK,
     FULL_PRINCIPAL_MESSAGE,
     INQUIRY_FORM,
-    QR_ATTENDANCE
+    QR_ATTENDANCE,
+    SCHOOL_SETUP
 }
 
 enum class UserRole(
@@ -248,6 +249,40 @@ data class ContactInfo(
     val hoursBn: String = "শনিবার – বৃহস্পতিবার; সকাল ৯:০০ – বিকাল ৪:০০",
     val hoursEn: String = "Saturday – Thursday; 9:00 AM – 4:00 PM"
 )
+
+data class SchoolProfileConfig(
+    val schoolShortNameBn: String = "মোগলবাসা স্কুল",
+    val schoolShortNameEn: String = "Mogolbasa School",
+    val schoolFullNameBn: String = "মোগলবাসা কিন্ডারগার্টেন গার্ডেন স্কুল",
+    val schoolFullNameEn: String = "Mogolbasa Kindergarten & Garden School",
+    val schoolCodePrefix: String = "MKGS",
+    val locationShortBn: String = "কুড়িগ্রাম",
+    val locationShortEn: String = "Kurigram",
+    val eiinNumber: String = "123456",
+    val establishedYear: String = "2008",
+    val bkashNumber: String = MobilePaymentMethod.BKASH.merchantNumber,
+    val nagadNumber: String = MobilePaymentMethod.NAGAD.merchantNumber,
+    val rocketNumber: String = MobilePaymentMethod.ROCKET.merchantNumber,
+    val customLogoUri: String? = null
+) {
+    val safeCodePrefix: String
+        get() = schoolCodePrefix
+            .uppercase()
+            .filter { it.isLetterOrDigit() }
+            .ifBlank { "SCH" }
+            .take(10)
+
+    val downloadFolderName: String
+        get() = schoolShortNameEn
+            .replace(Regex("[^A-Za-z0-9]"), "")
+            .ifBlank { "SchoolPortal" }
+
+    fun merchantNumberFor(method: MobilePaymentMethod): String = when (method) {
+        MobilePaymentMethod.BKASH -> bkashNumber.ifBlank { method.merchantNumber }
+        MobilePaymentMethod.NAGAD -> nagadNumber.ifBlank { method.merchantNumber }
+        MobilePaymentMethod.ROCKET -> rocketNumber.ifBlank { method.merchantNumber }
+    }
+}
 
 data class ServiceCardModel(
     val action: ServiceAction,

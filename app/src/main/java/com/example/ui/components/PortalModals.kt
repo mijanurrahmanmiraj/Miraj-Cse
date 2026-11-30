@@ -42,6 +42,7 @@ fun PortalModalHost(
     viewModel: PortalViewModel,
     onPickCampusBannerPhoto: () -> Unit,
     onPickPrincipalPhoto: () -> Unit,
+    onPickSchoolLogo: () -> Unit,
     onDialPhone: (String) -> Unit,
     onDownloadAdmitCardPdf: (AdmitCardItem, List<ExamRoutineItem>, Boolean) -> Unit,
     onPrintAdmitCardPdf: (AdmitCardItem, List<ExamRoutineItem>) -> Unit,
@@ -137,6 +138,12 @@ fun PortalModalHost(
                         onShowMessage = onShowMessage
                     )
                 }
+                ActiveModal.SCHOOL_SETUP -> SchoolSetupModalContent(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onPickSchoolLogo = onPickSchoolLogo,
+                    onShowMessage = onShowMessage
+                )
                 ActiveModal.NONE -> Unit
             }
         }
@@ -410,6 +417,11 @@ private fun ControlPanelModalContent(
     }
 
     if (uiState.isMasterAdmin) {
+        ControlActionItem(
+            icon = Icons.Rounded.Domain,
+            title = if (isBn) "যেকোনো স্কুল সেটআপ (নাম, লোগো ও ব্র্যান্ডিং)" else "Any School Setup (Name, Logo & White-Label)",
+            onClick = { viewModel.openModal(ActiveModal.SCHOOL_SETUP) }
+        )
         ControlActionItem(
             icon = Icons.Rounded.Security,
             title = if (isBn) "নিরাপত্তা অনুরোধ অনুমোদন (${uiState.pendingSecurityRequestCount})" else "Security Requests (${uiState.pendingSecurityRequestCount} Pending)",

@@ -240,11 +240,12 @@ fun AddEditSyllabusDialog(
 fun AddEditResultDialog(
     initial: StudentResultItem?,
     isBangla: Boolean,
+    schoolConfig: SchoolProfileConfig = SchoolProfileConfig(),
     onDismiss: () -> Unit,
     onSave: (StudentResultItem) -> Unit
 ) {
     val ext = LocalPortalColors.current
-    var studentId by remember { mutableStateOf(initial?.studentId ?: "MKGS-2026-104") }
+    var studentId by remember { mutableStateOf(initial?.studentId ?: "${schoolConfig.safeCodePrefix}-2026-104") }
     var studentNameBn by remember { mutableStateOf(initial?.studentNameBn ?: "") }
     var studentNameEn by remember { mutableStateOf(initial?.studentNameEn ?: "") }
     var roll by remember { mutableStateOf(initial?.roll ?: "") }
@@ -409,11 +410,12 @@ fun AddEditResultDialog(
 fun AddEditAdmitCardDialog(
     initial: AdmitCardItem?,
     isBangla: Boolean,
+    schoolConfig: SchoolProfileConfig = SchoolProfileConfig(),
     onDismiss: () -> Unit,
     onSave: (AdmitCardItem) -> Unit
 ) {
     val ext = LocalPortalColors.current
-    var studentId by remember { mutableStateOf(initial?.studentId ?: "MKGS-2026-104") }
+    var studentId by remember { mutableStateOf(initial?.studentId ?: "${schoolConfig.safeCodePrefix}-2026-104") }
     var studentNameBn by remember { mutableStateOf(initial?.studentNameBn ?: "") }
     var studentNameEn by remember { mutableStateOf(initial?.studentNameEn ?: "") }
     var className by remember { mutableStateOf(initial?.className ?: "Class 10") }
@@ -422,7 +424,7 @@ fun AddEditAdmitCardDialog(
     var examName by remember { mutableStateOf(initial?.examName ?: "Annual Examination 2026") }
     var examSession by remember { mutableStateOf(initial?.examSession ?: "2026") }
     var examDateRange by remember { mutableStateOf(initial?.examDateRange ?: "01 Dec 2026 – 10 Dec 2026") }
-    var examCenter by remember { mutableStateOf(initial?.examCenterEn ?: "Mogolbasa Kindergarten & Garden School (Main Campus)") }
+    var examCenter by remember { mutableStateOf(initial?.examCenterEn ?: "${schoolConfig.schoolFullNameEn} (Main Campus)") }
     var instructions by remember { mutableStateOf(initial?.instructionsEn ?: "Bring Admit Card and School ID 15 minutes before exam.") }
     var isPublished by remember { mutableStateOf(initial?.isPublished ?: true) }
 
@@ -513,13 +515,14 @@ private fun isBn(flag: Boolean) = flag
 fun AddEditStudentDialog(
     initial: StudentDirectoryItem?,
     isBangla: Boolean,
+    schoolConfig: SchoolProfileConfig = SchoolProfileConfig(),
     onDismiss: () -> Unit,
     onSave: (StudentDirectoryItem) -> Unit
 ) {
     val ext = LocalPortalColors.current
     var nameBn by remember { mutableStateOf(initial?.nameBn ?: "") }
     var nameEn by remember { mutableStateOf(initial?.nameEn ?: "") }
-    var studentId by remember { mutableStateOf(initial?.studentId ?: "MKGS-2026-") }
+    var studentId by remember { mutableStateOf(initial?.studentId ?: "${schoolConfig.safeCodePrefix}-2026-") }
     var roll by remember { mutableStateOf(initial?.roll ?: "") }
     var className by remember { mutableStateOf(initial?.className ?: "Class 10") }
     var section by remember { mutableStateOf(initial?.section ?: "Section A") }

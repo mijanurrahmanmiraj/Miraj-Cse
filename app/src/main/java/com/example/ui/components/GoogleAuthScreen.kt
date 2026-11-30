@@ -32,7 +32,9 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.SchoolProfileConfig
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalPortalColors
@@ -230,7 +232,8 @@ fun GoogleSignInButton(
 
 @Composable
 fun GoogleAuthGateScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    schoolConfig: SchoolProfileConfig = SchoolProfileConfig()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -296,18 +299,28 @@ fun GoogleAuthGateScreen(
                     }
                 }
 
-                Image(
-                    painter = painterResource(id = R.drawable.img_school_icon_fg),
-                    contentDescription = "Mogolbasa School Emblem",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(84.dp)
-                        .clip(CircleShape)
-                        .border(2.5.dp, ext.cardBorder, CircleShape)
-                )
+                val emblemModifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .border(2.5.dp, ext.cardBorder, CircleShape)
+                if (!schoolConfig.customLogoUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = schoolConfig.customLogoUri,
+                        contentDescription = if (isBangla) "স্কুল লোগো" else "School Emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = emblemModifier
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_school_icon_fg),
+                        contentDescription = if (isBangla) "স্কুল লোগো" else "School Emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = emblemModifier
+                    )
+                }
 
                 Text(
-                    text = if (isBangla) "মোগলবাসা কিন্ডারগার্টেন গার্ডেন স্কুল" else "Mogolbasa Kindergarten & Garden School",
+                    text = if (isBangla) schoolConfig.schoolFullNameBn else schoolConfig.schoolFullNameEn,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,

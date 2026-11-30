@@ -764,6 +764,7 @@ fun AcademicTabScreen(
         AddEditResultDialog(
             initial = editingResult,
             isBangla = isBn,
+            schoolConfig = uiState.schoolConfig,
             onDismiss = { showResultDialog = false },
             onSave = { item ->
                 viewModel.upsertResult(item).onSuccess {
@@ -1465,6 +1466,7 @@ fun StudentsTabScreen(
         AddEditAdmitCardDialog(
             initial = editingAdmitCard,
             isBangla = isBn,
+            schoolConfig = uiState.schoolConfig,
             onDismiss = { showAdmitDialog = false },
             onSave = { item ->
                 viewModel.upsertAdmitCard(item).onSuccess {
@@ -1492,6 +1494,7 @@ fun StudentsTabScreen(
         AddEditStudentDialog(
             initial = editingStudent,
             isBangla = isBn,
+            schoolConfig = uiState.schoolConfig,
             onDismiss = { showStudentDialog = false },
             onSave = { item ->
                 viewModel.upsertStudent(item).onSuccess {

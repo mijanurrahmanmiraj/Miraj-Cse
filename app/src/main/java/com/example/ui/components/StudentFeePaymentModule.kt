@@ -256,6 +256,38 @@ fun StudentFeePaymentSectionCard(
                 }
             }
 
+            if (!uiState.canEditWebsiteAndFinancials) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SoftAmberTint,
+                    border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = BurntOrange,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "শুধুমাত্র দেখার জন্য (Read-Only): আপনি ফি হিসাব দেখতে পারবেন। পেমেন্ট নিশ্চিত ও অফিসিয়াল রসিদ ইস্যু কেবল মাস্টার অ্যাডমিন / পরিচালক অফিসে সীমাবদ্ধ।"
+                            } else {
+                                "Read-Only Estimator: Fee payment confirmation and official receipt issuance are strictly restricted to Master Admin / Director Office."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
             // Mobile Payment Method Selector: bKash | Nagad | Rocket
             Text(
                 text = if (isBn) "পেমেন্ট মাধ্যম নির্বাচন করুন:" else "Choose Payment Method:",
@@ -282,7 +314,17 @@ fun StudentFeePaymentSectionCard(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 viewModel.selectPaymentMethod(method)
-                                showPaymentDialog = true
+                                if (uiState.canEditWebsiteAndFinancials) {
+                                    showPaymentDialog = true
+                                } else {
+                                    onShowMessage(
+                                        if (isBn) {
+                                            "পেমেন্ট নিশ্চিত করতে মাস্টার অ্যাডমিন বা পরিচালক অ্যাকাউন্ট দিয়ে লগইন করুন।"
+                                        } else {
+                                            "Only Master Admin or Director can confirm fee payments."
+                                        }
+                                    )
+                                }
                             }
                             .testTag("payment_method_${method.name.lowercase()}")
                     ) {
@@ -335,7 +377,15 @@ fun StudentFeePaymentSectionCard(
             // Proceed to Payment Button
             Button(
                 onClick = {
-                    if (uiState.feeRollOrNameInput.isBlank()) {
+                    if (!uiState.canEditWebsiteAndFinancials) {
+                        onShowMessage(
+                            if (isBn) {
+                                "শুধুমাত্র মাস্টার অ্যাডমিন বা পরিচালক ফি পেমেন্ট অনুমোদন করতে পারবেন।"
+                            } else {
+                                "Only Master Admin or Director can confirm fee payments."
+                            }
+                        )
+                    } else if (uiState.feeRollOrNameInput.isBlank()) {
                         onShowMessage(
                             if (isBn) "অনুগ্রহ করে শিক্ষার্থীর রোল নম্বর বা নাম লিখুন।" else "Please enter Roll Number or Student Name."
                         )
@@ -388,8 +438,8 @@ fun StudentFeePaymentSectionCard(
         }
     }
 
-    // Mobile Payment Panel / Dialog
-    if (showPaymentDialog) {
+    // Mobile Payment Panel / Dialog (strictly Master Admin / Director only)
+    if (showPaymentDialog && uiState.canEditWebsiteAndFinancials) {
         val method = uiState.selectedPaymentMethod
         val brandColor = Color(method.brandColorHex)
         Dialog(onDismissRequest = { showPaymentDialog = false }) {
@@ -448,6 +498,7 @@ fun StudentFeePaymentSectionCard(
                         }
                     }
 
+                    val activeMerchantNumber = uiState.schoolConfig.merchantNumberFor(method)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = brandColor.copy(alpha = 0.1f),
@@ -466,9 +517,9 @@ fun StudentFeePaymentSectionCard(
                             )
                             Text(
                                 text = if (isBn) {
-                                    "মার্চেন্ট / অফিস নম্বর: ${method.merchantNumber} (USSD: ${method.ussdCode})"
+                                    "মার্চেন্ট / অফিস নম্বর: $activeMerchantNumber (USSD: ${method.ussdCode})"
                                 } else {
-                                    "School Merchant / Office No: ${method.merchantNumber} (USSD: ${method.ussdCode})"
+                                    "School Merchant / Office No: $activeMerchantNumber (USSD: ${method.ussdCode})"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold
@@ -495,11 +546,11 @@ fun StudentFeePaymentSectionCard(
                             Text(
                                 text = if (isBn) {
                                     "১. আপনার ${method.labelBn} অ্যাপ খুলুন অথবা ${method.ussdCode} ডায়াল করুন।\n" +
-                                        "২. 'Payment' / 'Send Money' অপশনে ${method.merchantNumber} নম্বরে ৳ $totalPayable পাঠান।\n" +
+                                        "২. 'Payment' / 'Send Money' অপশনে $activeMerchantNumber নম্বরে ৳ $totalPayable পাঠান।\n" +
                                         "৩. রেফারেন্সে শিক্ষার্থীর রোল/নাম লিখুন এবং প্রাপ্ত Transaction ID (TrxID) নিচে দিয়ে নিশ্চিত করুন।"
                                 } else {
                                     "1. Open your ${method.labelEn} app or dial ${method.ussdCode}.\n" +
-                                        "2. Send ৳ $totalPayable to school number ${method.merchantNumber}.\n" +
+                                        "2. Send ৳ $totalPayable to school number $activeMerchantNumber.\n" +
                                         "3. Enter the Transaction ID (TrxID) below to generate your official PDF receipt."
                                 },
                                 style = MaterialTheme.typography.bodySmall,

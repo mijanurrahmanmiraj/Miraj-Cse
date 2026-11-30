@@ -31,9 +31,13 @@ class ExampleRobolectricTest {
         vm.toggleLanguage()
         assertEquals(Language.EN, vm.uiState.value.language)
 
-        // Staff login required for editing stats
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
-        vm.selectPortalMode(PortalMode.TEACHER)
+        // Staff login required for editing stats and switching to Admin/Teacher portal modes
+        assertTrue(vm.selectPortalMode(PortalMode.ADMIN).exceptionOrNull() is SecurityException)
+        assertTrue(vm.selectPortalMode(PortalMode.TEACHER).exceptionOrNull() is SecurityException)
+        assertEquals(PortalMode.STUDENT, vm.uiState.value.portalMode)
+
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
+        assertTrue(vm.selectPortalMode(PortalMode.TEACHER).isSuccess)
         assertEquals(PortalMode.TEACHER, vm.uiState.value.portalMode)
 
         assertTrue(vm.updateStats("1,650+", "55+", "100%", "55 শতক").isSuccess)
@@ -47,7 +51,7 @@ class ExampleRobolectricTest {
     @Test
     fun `master admin login crud publish lock and audit log workflow`() {
         val vm = PortalViewModel()
-        val loginRes = vm.login("mirajcse24-25", "miraj2006")
+        val loginRes = vm.login("mirajcse24-25", "56832006")
         assertTrue(loginRes.isSuccess)
         assertTrue(vm.uiState.value.isMasterAdmin)
         assertTrue(vm.uiState.value.auditLogs.isNotEmpty())
@@ -142,9 +146,9 @@ class ExampleRobolectricTest {
         assertTrue(addedAdmit.isSuccess)
 
         // Master Admin can change own password directly
-        assertTrue(vm.changeOwnPassword("miraj2006", "MasterNew#2026").isSuccess)
+        assertTrue(vm.changeOwnPassword("56832006", "MasterNew#2026").isSuccess)
         vm.logout()
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isFailure)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isFailure)
         assertTrue(vm.login("mirajcse24-25", "MasterNew#2026").isSuccess)
     }
 
@@ -180,7 +184,7 @@ class ExampleRobolectricTest {
 
         // Master Admin approves
         vm.logout()
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.approveSecurityRequest(reqId).isSuccess)
 
         // Now new password works
@@ -210,7 +214,7 @@ class ExampleRobolectricTest {
 
         // Master Admin revokes Result permission from Teacher and rejects the ID change
         vm.logout()
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.rejectSecurityRequest(reqId).isSuccess)
         val teacherAcc = vm.uiState.value.managedAccounts.first { it.userId == "teacher2000" }
         assertTrue(
@@ -259,7 +263,7 @@ class ExampleRobolectricTest {
     @Test
     fun `student strict isolation prevents viewing other students and blocks all edits`() {
         val vm = PortalViewModel()
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.resetUserPasswordByMaster("uid_student_104", "StudentPass#104").isSuccess)
         vm.logout()
 
@@ -284,11 +288,24 @@ class ExampleRobolectricTest {
         assertTrue(repo.getAdmitCardForStudent(uid, "MKGS-2026-104").isSuccess)
         assertTrue(repo.getAdmitCardForStudent(uid, "MKGS-2026-101").exceptionOrNull() is SecurityException)
 
-        // Student cannot write or delete any academic entity
+        // Student cannot write or delete any academic entity or switch to Admin/Teacher mode
+        assertTrue(vm.selectPortalMode(PortalMode.ADMIN).exceptionOrNull() is SecurityException)
+        assertTrue(vm.selectPortalMode(PortalMode.TEACHER).exceptionOrNull() is SecurityException)
         assertTrue(vm.deleteExamRoutine("er1").exceptionOrNull() is SecurityException)
         assertTrue(vm.toggleSyllabusPublish("sy6").exceptionOrNull() is SecurityException)
         assertTrue(vm.toggleResultPublish("res_104").exceptionOrNull() is SecurityException)
         assertTrue(vm.deleteAdmitCard("ac_104").exceptionOrNull() is SecurityException)
+
+        // Student Academic Portal strictly enforces own Class (Class 10) and Roll (104) for Result, Admit Card, Attendance
+        vm.selectPortalCategory(PortalCategory.RESULT)
+        vm.selectPortalClass("Class 10")
+        vm.updatePortalRollInput("101")
+        assertTrue(vm.searchAcademicPortal().exceptionOrNull() is SecurityException)
+
+        vm.selectPortalCategory(PortalCategory.ATTENDANCE)
+        vm.selectPortalClass("Class 9")
+        vm.updatePortalRollInput("104")
+        assertTrue(vm.searchAcademicPortal().exceptionOrNull() is SecurityException)
     }
 
     @Test
@@ -338,7 +355,7 @@ class ExampleRobolectricTest {
         )
 
         // Student blocked
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.resetUserPasswordByMaster("uid_student_104", "StudentPass#104").isSuccess)
         vm.logout()
         assertTrue(vm.login("student104", "StudentPass#104").isSuccess)
@@ -363,7 +380,7 @@ class ExampleRobolectricTest {
 
         // Master Admin allowed to edit & delete
         vm.logout()
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.uiState.value.canManageTeachers)
         assertTrue(vm.deleteTeacher(createdId).isSuccess)
         assertFalse(vm.uiState.value.teachers.any { it.id == createdId })
@@ -395,7 +412,7 @@ class ExampleRobolectricTest {
         assertTrue(vm.addNotice("Hack", "Body", "Admin", false).exceptionOrNull() is SecurityException)
 
         // Sign in as Master Admin -> Admin controls everything
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
 
         // Duplicate student ID should fail
         val duplicateRes = vm.registerStudentAccount(
@@ -494,8 +511,8 @@ class ExampleRobolectricTest {
         vm.logout()
 
         // 3. Gmail / Email + Password authentication works with PBKDF2 verification (and rejects old password)
-        assertTrue(vm.login("mijanurrahmanmiraj2006@gmail.com", "56832006").isFailure)
-        assertTrue(vm.login("mijanurrahmanmiraj2006@gmail.com", "miraj2006").isSuccess)
+        assertTrue(vm.login("mijanurrahmanmiraj2006@gmail.com", "miraj2006").isFailure)
+        assertTrue(vm.login("mijanurrahmanmiraj2006@gmail.com", "56832006").isSuccess)
         assertTrue(vm.uiState.value.isMasterAdmin)
         vm.logout()
 
@@ -621,6 +638,22 @@ class ExampleRobolectricTest {
         vm.toggleFeeCatalogItem("fee_session") // fee_monthly (800) + fee_session (1500) = 2300
         assertEquals(2300, vm.calculateSelectedFeesTotal())
 
+        // Guests, Students, and Teachers are blocked from confirming fee payments (Director/Master Admin only)
+        vm.updateFeeRollOrNameInput("104 - Tanvir")
+        vm.selectPaymentMethod(MobilePaymentMethod.NAGAD)
+        assertTrue(vm.confirmMobileFeePayment("NGD99887766").exceptionOrNull() is SecurityException)
+
+        assertTrue(vm.fastLoginStudent().isSuccess)
+        assertTrue(vm.confirmMobileFeePayment("NGD99887766").exceptionOrNull() is SecurityException)
+        vm.logout()
+
+        assertTrue(vm.login("teacher2000", "56832006").isSuccess)
+        assertTrue(vm.confirmMobileFeePayment("NGD99887766").exceptionOrNull() is SecurityException)
+        vm.logout()
+
+        // Sign in as Director (Admin Panel 1) -> validates inputs and issues receipt + PDF
+        assertTrue(vm.login("porichalok2000", "56832006").isSuccess)
+
         // Missing student roll/name fails
         vm.updateFeeRollOrNameInput("")
         assertTrue(vm.confirmMobileFeePayment("TXN987654").isFailure)
@@ -646,7 +679,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `control admin login enforces matching 3 tier role and stays in control panel modal`() {
+    fun `control admin login enforces 3 tier roles and grants master admin all panel access`() {
         val vm = PortalViewModel()
         vm.openModal(ActiveModal.CONTROL_PANEL)
 
@@ -655,7 +688,18 @@ class ExampleRobolectricTest {
         assertTrue(vm.loginForAdminPanel(UserRole.MASTER_ADMIN, "teacher2000", "56832006").isFailure)
         assertFalse(vm.uiState.value.isLoggedIn)
 
+        // Director cannot log into Master Admin or Teacher card
+        assertTrue(vm.loginForAdminPanel(UserRole.MASTER_ADMIN, "porichalok2000", "56832006").isFailure)
+        assertTrue(vm.loginForAdminPanel(UserRole.TEACHER, "porichalok2000", "56832006").isFailure)
+        assertFalse(vm.uiState.value.isLoggedIn)
+
+        // Student cannot log into any Admin Panel
+        assertTrue(vm.fastLoginStudent().isSuccess)
+        vm.logout()
+        assertTrue(vm.loginForAdminPanel(UserRole.TEACHER, "01712448890", "01712448890").isFailure)
+
         // Teacher logs in on Teacher Panel card and stays in CONTROL_PANEL
+        vm.openModal(ActiveModal.CONTROL_PANEL)
         assertTrue(vm.loginForAdminPanel(UserRole.TEACHER, "teacher2000", "56832006").isSuccess)
         assertTrue(vm.uiState.value.isTeacher)
         assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
@@ -668,11 +712,14 @@ class ExampleRobolectricTest {
         assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
         vm.logout()
 
-        // Master Admin logs in on Master card
-        vm.openModal(ActiveModal.CONTROL_PANEL)
-        assertTrue(vm.loginForAdminPanel(UserRole.MASTER_ADMIN, "mirajcse24-25", "miraj2006").isSuccess)
-        assertTrue(vm.uiState.value.isMasterAdmin)
-        assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
+        // Master Admin (mirajcse24-25 / 56832006) has ALL PANEL ACCESS across Master, Director, and Teacher panels
+        listOf(UserRole.MASTER_ADMIN, UserRole.DIRECTOR, UserRole.TEACHER).forEach { targetPanel ->
+            vm.openModal(ActiveModal.CONTROL_PANEL)
+            assertTrue(vm.loginForAdminPanel(targetPanel, "mirajcse24-25", "56832006").isSuccess)
+            assertTrue(vm.uiState.value.isMasterAdmin)
+            assertEquals(ActiveModal.CONTROL_PANEL, vm.uiState.value.activeModal)
+            vm.logout()
+        }
     }
 
     @Test
@@ -728,7 +775,7 @@ class ExampleRobolectricTest {
         assertEquals(ActiveModal.LOGIN, vm.uiState.value.activeModal)
 
         // Student login still blocked
-        assertTrue(vm.login("mirajcse24-25", "miraj2006").isSuccess)
+        assertTrue(vm.login("mirajcse24-25", "56832006").isSuccess)
         assertTrue(vm.resetUserPasswordByMaster("uid_student_104", "StudentPass#104").isSuccess)
         vm.logout()
         assertTrue(vm.login("student104", "StudentPass#104").isSuccess)

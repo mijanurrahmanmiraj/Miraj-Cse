@@ -306,6 +306,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "patientName", "bloodGroup", "unitsNeeded", "hospitalOrArea", "contactPhone", "status", "createdAt"]
+    },
+    "CloudSchoolConfig": {
+      "title": "CloudSchoolConfig",
+      "description": "White-label institutional branding and contact configuration managed by Master Admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "schoolShortNameBn": { "type": "string" },
+        "schoolShortNameEn": { "type": "string" },
+        "schoolFullNameBn": { "type": "string" },
+        "schoolFullNameEn": { "type": "string" },
+        "schoolCodePrefix": { "type": "string" },
+        "locationShortBn": { "type": "string" },
+        "locationShortEn": { "type": "string" },
+        "eiinNumber": { "type": "string" },
+        "establishedYear": { "type": "string" },
+        "bkashNumber": { "type": "string" },
+        "nagadNumber": { "type": "string" },
+        "rocketNumber": { "type": "string" },
+        "heroTitleBn": { "type": "string" },
+        "heroTitleEn": { "type": "string" },
+        "heroTaglineBn": { "type": "string" },
+        "heroTaglineEn": { "type": "string" },
+        "heroBadgeBn": { "type": "string" },
+        "heroBadgeEn": { "type": "string" },
+        "principalNameBn": { "type": "string" },
+        "principalNameEn": { "type": "string" },
+        "principalDesignationBn": { "type": "string" },
+        "principalDesignationEn": { "type": "string" },
+        "principalQuoteBn": { "type": "string" },
+        "principalQuoteEn": { "type": "string" },
+        "addressBn": { "type": "string" },
+        "addressEn": { "type": "string" },
+        "officePhone": { "type": "string" },
+        "hotline": { "type": "string" },
+        "emergencyHelpline": { "type": "string" },
+        "email": { "type": "string" },
+        "hoursBn": { "type": "string" },
+        "hoursEn": { "type": "string" },
+        "smsSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "schoolShortNameBn", "schoolShortNameEn", "schoolFullNameBn", "schoolFullNameEn", "schoolCodePrefix", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -356,6 +400,10 @@
     "/blood_requests/{reqId}": {
       "schema": { "$ref": "#/entities/CloudBloodRequest" },
       "description": "Urgent blood requests posted by campus members."
+    },
+    "/school_config/{configId}": {
+      "schema": { "$ref": "#/entities/CloudSchoolConfig" },
+      "description": "Master-Admin-managed white-label school identity, contact, and fee merchant settings."
     }
   }
 }
